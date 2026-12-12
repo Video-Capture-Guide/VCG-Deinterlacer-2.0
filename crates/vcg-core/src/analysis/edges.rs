@@ -199,8 +199,19 @@ const NOISE_FRACTION: f64 = 0.05;
 /// two rows up cannot be mistaken for the start of a band.
 const NOISE_SKIP: u32 = 2;
 
-/// No side is ever cropped by more than this fraction of its dimension.
-const MAX_FRACTION: f64 = 0.12;
+/// The most a capture's own edge junk ever measures, as a fraction of the
+/// dimension. A side darker and flatter than the picture for further than
+/// this is not blanking: it is the programme's own framing — a letterbox, a
+/// windowbox — and is left alone.
+///
+/// It used to be a cap: a side measured at 58 rows was cropped at the 12%
+/// limit, 57. On the windowboxed music video sample that cut 52 rows off the
+/// bottom, which is where its subtitles are, and it did so in every mode,
+/// because a crop is structural. Blanking and head-switching measured on the
+/// samples are 16 columns and 12 rows at most, margin included; 5% of a
+/// 720x480 frame is 36 and 24. The head-switching search already stops at
+/// the same 5%.
+const FRAMING_FRACTION: f64 = 0.05;
 
 /// A side must show at least this much blanking to be reported at all, so a
 /// single flickering line does not become a crop.
@@ -631,16 +642,23 @@ pub fn detect(tally: &EdgeTally) -> Detection {
         crop.bottom = start as u32 + reach;
     }
 
-    // Caps, then even rounding. The cap is a backstop against a pathological
-    // frame, not a tuning knob: anything near it means the measurement is
-    // wrong, and a twelfth of the frame is already far more than any real
-    // blanking.
-    let cap_w = (tally.width as f64 * MAX_FRACTION) as u32;
-    let cap_h = (tally.height as f64 * MAX_FRACTION) as u32;
-    crop.left = even(crop.left.min(cap_w));
-    crop.right = even(crop.right.min(cap_w));
-    crop.top = even(crop.top.min(cap_h));
-    crop.bottom = even(crop.bottom.min(cap_h));
+    // A side past the framing limit is the programme's letterbox or
+    // windowbox, not junk, so nothing is taken off it — not the limit's
+    // worth either, which would still cut into whatever is printed there.
+    // Then even rounding.
+    let frame_w = (tally.width as f64 * FRAMING_FRACTION) as u32;
+    let frame_h = (tally.height as f64 * FRAMING_FRACTION) as u32;
+    let unless_framing = |v: u32, limit: u32| if v > limit { 0 } else { v };
+    crop.left = even(unless_framing(crop.left, frame_w));
+    crop.right = even(unless_framing(crop.right, frame_w));
+    crop.top = even(unless_framing(crop.top, frame_h));
+    if crop.bottom > frame_h {
+        // Any band found sits under a letterbox that is being kept, so it
+        // cannot be cropped without cropping the letterbox too.
+        crop.bottom = 0;
+        crop.noise_rows = 0;
+    }
+    crop.bottom = even(crop.bottom);
 
     Detection::Found(crop)
 }
@@ -1175,13 +1193,25 @@ mod tests {
         assert_eq!(tally.frames(), 0);
     }
 
+    /// Bars wider than any blanking are the programme's own framing. They
+    /// were clamped to 12% and cropped that far, which on a windowboxed music
+    /// video cut its subtitles off; now nothing is taken off them.
     #[test]
-    fn the_cap_bounds_a_pathological_frame() {
-        // Blanking wider than the cap: the recommendation is clamped rather
-        // than eating an eighth of the picture.
-        let c = run(720, 480, (200, 200, 0, 0), 0);
-        assert_eq!(c.left, 86);
-        assert_eq!(c.right, 86);
+    fn a_letterbox_or_windowbox_is_framing_and_not_cropped() {
+        let pillars = run(720, 480, (200, 200, 0, 0), 0);
+        assert_eq!((pillars.left, pillars.right), (0, 0), "{pillars:?}");
+
+        // The music video: 58 rows over the picture, 50 under it.
+        let letterbox = run(720, 480, (0, 0, 58, 50), 0);
+        assert_eq!((letterbox.top, letterbox.bottom), (0, 0), "{letterbox:?}");
+        assert_eq!(letterbox.noise_rows, 0);
+
+        // Ordinary capture blanking on the same frame size is still cropped.
+        let blanking = run(720, 480, (14, 14, 0, 0), 0);
+        assert_eq!((blanking.left, blanking.right), (14, 14), "{blanking:?}");
+        // As is blanking right up to the limit: 36 columns and 24 rows.
+        let edge = run(720, 480, (36, 36, 24, 0), 0);
+        assert_eq!((edge.left, edge.right, edge.top), (36, 36, 24), "{edge:?}");
     }
 
     #[test]
