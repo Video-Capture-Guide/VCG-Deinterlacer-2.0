@@ -354,6 +354,41 @@ fn prores_always_pins_the_pixel_format() {
 }
 
 #[test]
+fn each_prores_quality_writes_its_own_profile_and_stays_10_bit() {
+    use vcg_core::config::ProresProfile;
+    for (profile, number) in [
+        (ProresProfile::Lt, "1"),
+        (ProresProfile::Standard, "2"),
+        (ProresProfile::Hq, "3"),
+    ] {
+        let out = output_args(&Config {
+            output_format: OutputFormat::Prores,
+            prores_profile: profile,
+            ..Config::default()
+        });
+        let i = out.args.iter().position(|a| a == "-profile:v").expect("-profile:v");
+        assert_eq!(out.args[i + 1], number, "{profile:?}");
+        let j = out.args.iter().position(|a| a == "-pix_fmt").expect("-pix_fmt");
+        assert_eq!(out.args[j + 1], "yuv422p10le", "{profile:?}");
+        assert_eq!(out.extension, ".mov");
+    }
+}
+
+#[test]
+fn a_settings_file_from_before_the_prores_choice_still_means_hq() {
+    // Every ProRes export before the choice existed was HQ; a saved preset
+    // without the field must keep producing exactly that.
+    use vcg_core::config::ProresProfile;
+    assert_eq!(Config::default().prores_profile, ProresProfile::Hq);
+    let old: Config = serde_json::from_str(r#"{"output_format":"prores"}"#)
+        .expect("an old settings file still loads");
+    assert_eq!(old.prores_profile, ProresProfile::Hq);
+    let out = output_args(&old);
+    let i = out.args.iter().position(|a| a == "-profile:v").expect("-profile:v");
+    assert_eq!(out.args[i + 1], "3");
+}
+
+#[test]
 fn a_home_movie_comes_out_at_the_projectors_rate_on_either_standard() {
     use vcg_core::config::FilmRate;
     for (rate, expected) in [

@@ -22,7 +22,7 @@
 
 use crate::config::{
     CaptureMethod, ColorCorrection, Config, DehaloMode, FieldOrder, LevelsAdjustment, Mode,
-    NoiseLevel, OutputFormat, VideoFormat, Watermark, QtgmcImpl,};
+    NoiseLevel, OutputFormat, ProresProfile, VideoFormat, Watermark, QtgmcImpl,};
 
 /// A one-line summary of everything that was applied.
 ///
@@ -290,7 +290,11 @@ pub fn log_text(entry: LogEntry<'_>) -> String {
         // still supports from the Python. A log must describe whatever was
         // actually used, not only what the wizard can pick.
         match config.output_format {
-            OutputFormat::Prores => "ProRes 422 HQ (.mov)",
+            OutputFormat::Prores => match config.prores_profile {
+                ProresProfile::Lt => "ProRes 422 LT (.mov)",
+                ProresProfile::Standard => "ProRes 422 (.mov)",
+                ProresProfile::Hq => "ProRes 422 HQ (.mov)",
+            },
             OutputFormat::Ffv1 => "FFV1 (.mkv)",
             OutputFormat::H264 => "H.264 (.mp4)",
             OutputFormat::Huffyuv => "Huffyuv (.avi)",

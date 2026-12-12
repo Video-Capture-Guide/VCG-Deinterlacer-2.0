@@ -64,6 +64,65 @@ pub enum OutputFormat {
     Lagarith,
 }
 
+/// Which ProRes 422 flavour to write, when the output is ProRes.
+///
+/// Three of Apple's four 422 profiles; Proxy is left out because it is an
+/// offline-editing format, not something to keep. Measured on two Hi8
+/// captures at 640x480 double-rate, against the lossless render of the same
+/// frames: LT about 51 Mbps (23 GB an hour) at 44-46 dB, 422 about 75 Mbps
+/// (33 GB) at 49-51 dB, HQ about 111 Mbps (50 GB) at 54-56 dB. All three are
+/// well past the point where tape material looks any different; the choice is
+/// about disk space against headroom for grading and re-encoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProresProfile {
+    Lt,
+    Standard,
+    /// The default, and what every export before this choice existed wrote.
+    #[default]
+    Hq,
+}
+
+impl ProresProfile {
+    pub const ALL: [ProresProfile; 3] = [ProresProfile::Lt, ProresProfile::Standard, ProresProfile::Hq];
+
+    /// `prores_ks -profile:v` value.
+    pub fn ffmpeg_profile(self) -> &'static str {
+        match self {
+            ProresProfile::Lt => "1",
+            ProresProfile::Standard => "2",
+            ProresProfile::Hq => "3",
+        }
+    }
+
+    /// Apple's own name for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            ProresProfile::Lt => "ProRes 422 LT",
+            ProresProfile::Standard => "ProRes 422",
+            ProresProfile::Hq => "ProRes 422 HQ",
+        }
+    }
+
+    /// The short form, for a chip or a queue line.
+    pub fn short(self) -> &'static str {
+        match self {
+            ProresProfile::Lt => "LT",
+            ProresProfile::Standard => "422",
+            ProresProfile::Hq => "HQ",
+        }
+    }
+
+    /// Roughly what an hour of SD double-rate costs, as measured.
+    pub fn per_hour(self) -> &'static str {
+        match self {
+            ProresProfile::Lt => "about 23 GB an hour",
+            ProresProfile::Standard => "about 33 GB an hour",
+            ProresProfile::Hq => "about 50 GB an hour",
+        }
+    }
+}
+
 /// Overscan crop preset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -639,6 +698,10 @@ pub struct Config {
 
     // ── Output ──────────────────────────────────────────────────────────
     pub output_format: OutputFormat,
+    /// Which ProRes flavour, when `output_format` is ProRes. Ignored otherwise.
+    /// Settings files written before it existed read back as HQ, which is
+    /// what they always produced.
+    pub prores_profile: ProresProfile,
     /// Dither on the final 16-bit -> codec-depth reduction.
     pub dither_enabled: bool,
     pub dither_method: DitherMethod,
@@ -728,6 +791,7 @@ impl Default for Config {
             upscale_resolution: None,
 
             output_format: OutputFormat::Prores,
+            prores_profile: ProresProfile::Hq,
             dither_enabled: true,
             dither_method: DitherMethod::ErrorDiffusion,
             fix_one_sided_audio: false,

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText};
 
-use vcg_core::config::{Config, Mode, OutputFormat, ScanType};
+use vcg_core::config::{Config, Mode, OutputFormat, ProresProfile, ScanType};
 
 use crate::check::COLUMN;
 use crate::pages::PageAction;
@@ -58,13 +58,16 @@ pub struct FormatChoice {
 pub const FORMATS: &[FormatChoice] = &[
     FormatChoice {
         format: OutputFormat::Prores,
-        title: "Best for editing (ProRes 422 HQ)",
+        title: "Best for editing (ProRes 422)",
         note: "What editing software expects, and fast to scrub. Visually lossless, but not lossless.",
+        // Shown from the chosen quality instead; see `per_hour_for`.
         per_hour: "about 50 GB an hour",
         details: &[
-            "ProRes 422 HQ (prores_ks, profile 3) in a QuickTime .mov.",
+            "ProRes 422 in a QuickTime .mov (prores_ks), in one of three qualities: LT (profile 1), 422 (profile 2) or HQ (profile 3). HQ is the default and what earlier versions always wrote.",
+            "Measured on two Hi8 captures at 640x480 double-rate, against a lossless render of the same frames: LT about 51 Mbps, 23 GB an hour, 44-46 dB; 422 about 75 Mbps, 33 GB an hour, 49-51 dB; HQ about 111 Mbps, 50 GB an hour, 54-56 dB. Past about 40 dB tape material looks no different, so all three are clean on a first viewing. What the larger files buy is headroom: grading pushes on the picture, and each later re-encode starts from a closer copy. A rebuilt home movie at 18 frames a second costs about a third of these figures.",
+            "Pick LT when disk space matters and the file is for watching or a light edit. Pick HQ for a master you intend to grade or keep.",
             "10-bit 4:2:2, yuv422p10le. The pipeline processes at 16-bit and every format is dithered down to the codec's depth on the way out — 10 bits here, against 8 for the other two — with fmtc, error diffusion by default. That is what keeps banding from the deinterlacer's own maths out of the file. Ten bits leave the most room of the three, so this is the format least likely to band.",
-            "Visually lossless in practice but not mathematically lossless: it is a DCT codec. Measured here at 103-110 Mbps on two SD captures at 640x480 double-rate, which is about 46-50 GB an hour. Fine as an edit master and fine to grade; if you want bit-exact, use FFV1.",
+            "Visually lossless in practice but not mathematically lossless at any of the three: it is a DCT codec. If you want bit-exact, use FFV1.",
             "Color is tagged rather than converted — BT.601 primaries, smpte170m for NTSC or bt470bg for PAL, and PAL gets gamma28 as its transfer. Nothing resamples the chroma on the way out. The one exception is upscaling to HD: an HD-sized frame is read as BT.709 by players, so the pixels really are converted 601 to 709 in that case, and the tags follow them.",
             "Sound is carried through as 16-bit PCM, not re-encoded. FFmpeg would otherwise default the .mov to 128 kbps AAC, which is a strange thing to find inside a master.",
             "Generation loss is small but real. Re-encoding ProRes repeatedly will soften; keep the first export as the master.",
@@ -73,11 +76,11 @@ pub const FORMATS: &[FormatChoice] = &[
     FormatChoice {
         format: OutputFormat::Ffv1,
         title: "Highest quality, for keeping (FFV1)",
-        note: "Mathematically lossless — the only one here that throws nothing away. Smaller than the ProRes, too.",
+        note: "Mathematically lossless — the only one here that throws nothing away. Smaller than ProRes HQ, too.",
         per_hour: "about 35 GB an hour",
         details: &[
             "FFV1 version 3 in Matroska (.mkv), 8-bit 4:2:2 yuv422p.",
-            "Mathematically lossless: decode it and you get back the exact pixels the deinterlacer produced. The only format here where re-encoding costs nothing. Measured at 71-83 Mbps on two SD captures, about 32-37 GB an hour — smaller than the ProRes, which surprises people. It is lossless but 8-bit 4:2:2, against ProRes 10-bit through a DCT. How much smaller depends on the tape: FFV1 spends its bits on whatever is actually in the picture, so a noisy VHS closes the gap and a clean transfer widens it.",
+            "Mathematically lossless: decode it and you get back the exact pixels the deinterlacer produced. The only format here where re-encoding costs nothing. Measured at 71-83 Mbps on two SD captures, about 32-37 GB an hour — smaller than ProRes HQ and about the size of plain ProRes 422, which surprises people. Only ProRes LT is smaller. It is lossless but 8-bit 4:2:2, against ProRes 10-bit through a DCT. How much smaller depends on the tape: FFV1 spends its bits on whatever is actually in the picture, so a noisy VHS closes the gap and a clean transfer widens it.",
             "The preservation community's choice — FFV1 in MKV is what the Library of Congress and several national archives use for video masters, and it is an open, documented format with an independent specification (RFC 9043).",
             "Slower to encode than ProRes and much slower to scrub in an editor, because every frame is entropy-coded. Many editors will want you to transcode before cutting.",
             "Written with -level 3 -coder 1 -slicecrc 1: range coder, and a CRC per slice so bit rot is detectable rather than silent. Sound is 16-bit PCM, uncompressed.",
@@ -411,8 +414,12 @@ fn format_card(ui: &mut egui::Ui, app: &mut App) {
                 ui.add_space(4.0);
             }
             let selected = app.config.output_format == choice.format;
-            if format_row(ui, inner, selected, choice) {
+            let per_hour = per_hour_for(choice, &app.config);
+            if format_row(ui, inner, selected, choice, per_hour) {
                 app.config.output_format = choice.format;
+            }
+            if selected && choice.format == OutputFormat::Prores {
+                prores_quality(ui, app);
             }
 
             // The disclosure sits under its own row rather than only under the
@@ -461,11 +468,46 @@ fn format_card(ui: &mut egui::Ui, app: &mut App) {
     });
 }
 
+/// The size line for a format: ProRes depends on the chosen quality.
+fn per_hour_for(choice: &FormatChoice, config: &Config) -> &'static str {
+    if choice.format == OutputFormat::Prores {
+        config.prores_profile.per_hour()
+    } else {
+        choice.per_hour
+    }
+}
+
+/// LT, 422 or HQ, under the ProRes row while it is the chosen format.
+fn prores_quality(ui: &mut egui::Ui, app: &mut App) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(34.0);
+        ui.label(
+            RichText::new("Quality")
+                .size(theme::FONT_SMALL)
+                .color(theme::muted()),
+        );
+        ui.add_space(6.0);
+        for profile in ProresProfile::ALL {
+            let label = match profile {
+                ProresProfile::Lt => "LT — smallest",
+                ProresProfile::Standard => "422 — balanced",
+                ProresProfile::Hq => "HQ — most headroom",
+            };
+            if theme::chip_button(ui, label, app.config.prores_profile == profile) {
+                app.config.prores_profile = profile;
+            }
+        }
+    });
+    ui.add_space(4.0);
+}
+
 fn format_row(
     ui: &mut egui::Ui,
     width: f32,
     selected: bool,
     choice: &FormatChoice,
+    per_hour: &str,
 ) -> bool {
     let height = 52.0;
     let (rect, response) =
@@ -513,7 +555,7 @@ fn format_row(
         painter.text(
             egui::pos2(rect.left() + 34.0, rect.center().y + 10.0),
             egui::Align2::LEFT_CENTER,
-            format!("{} — {}", choice.note, choice.per_hour),
+            format!("{} — {}", choice.note, per_hour),
             egui::FontId::proportional(theme::FONT_SMALL),
             theme::faint(),
         );

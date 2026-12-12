@@ -257,12 +257,12 @@ fn body(ui: &mut egui::Ui, app: &mut App) {
     section(ui, "Export formats");
     for (name, line) in [
         (
-            "ProRes 422 HQ",
-            "10-bit 4:2:2 in .mov, about 50 GB an hour. What editing software expects.",
+            "ProRes 422",
+            "10-bit 4:2:2 in .mov, in three qualities: LT about 23 GB an hour, 422 about 33, HQ about 50. What editing software expects.",
         ),
         (
             "FFV1",
-            "Mathematically lossless, 8-bit 4:2:2 in .mkv, about 35 GB an hour. The preservation choice, and smaller than the ProRes.",
+            "Mathematically lossless, 8-bit 4:2:2 in .mkv, about 35 GB an hour. The preservation choice, and smaller than ProRes HQ.",
         ),
         (
             "H.264",

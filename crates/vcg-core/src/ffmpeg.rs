@@ -20,13 +20,20 @@ pub struct OutputArgs {
 pub fn output_args(config: &Config) -> OutputArgs {
     let cs = output_cs_tag(config).tag_args();
 
+    // vspipe outputs 10-bit (dithered by fmtc); -pix_fmt keeps the encoder
+    // explicit. All three offered profiles are 10-bit 4:2:2, so only the
+    // profile number changes with the choice.
+    let prores = [
+        "-c:v",
+        "prores_ks",
+        "-profile:v",
+        config.prores_profile.ffmpeg_profile(),
+        "-pix_fmt",
+        "yuv422p10le",
+    ];
+
     let (codec, extension): (&[&str], &str) = match config.output_format {
-        // vspipe outputs 10-bit (dithered by fmtc); -pix_fmt keeps the
-        // encoder explicit.
-        OutputFormat::Prores => (
-            &["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le"],
-            ".mov",
-        ),
+        OutputFormat::Prores => (&prores, ".mov"),
         OutputFormat::H264 => (
             &[
                 "-c:v", "libx264", "-crf", "18", "-preset", "slow",

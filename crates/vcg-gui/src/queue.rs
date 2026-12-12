@@ -136,7 +136,11 @@ impl QueuedJob {
         out.push(format!(
             "to {}",
             match c.output_format {
-                OutputFormat::Prores => "ProRes MOV",
+                OutputFormat::Prores => match c.prores_profile {
+                    vcg_core::config::ProresProfile::Lt => "ProRes LT MOV",
+                    vcg_core::config::ProresProfile::Standard => "ProRes 422 MOV",
+                    vcg_core::config::ProresProfile::Hq => "ProRes HQ MOV",
+                },
                 OutputFormat::Ffv1 => "FFV1 MKV",
                 OutputFormat::H264 => "H.264 MP4",
                 OutputFormat::Huffyuv => "Huffyuv AVI",
@@ -154,8 +158,14 @@ impl QueuedJob {
     /// names the mode and the container, not every switch.
     pub fn summary_line(&self) -> String {
         use vcg_core::config::OutputFormat;
+        // The ProRes flavour is named: the same tape queued once as LT and
+        // once as HQ is exactly the pair this line exists to tell apart.
         let format = match self.config.output_format {
-            OutputFormat::Prores => "ProRes",
+            OutputFormat::Prores => match self.config.prores_profile {
+                vcg_core::config::ProresProfile::Lt => "ProRes LT",
+                vcg_core::config::ProresProfile::Standard => "ProRes 422",
+                vcg_core::config::ProresProfile::Hq => "ProRes HQ",
+            },
             OutputFormat::Ffv1 => "FFV1",
             OutputFormat::H264 => "H.264",
             OutputFormat::Huffyuv => "Huffyuv",
