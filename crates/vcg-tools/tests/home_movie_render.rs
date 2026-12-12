@@ -23,18 +23,33 @@ fn beside_repo(rel: &[&str]) -> PathBuf {
     p
 }
 
-/// The sample tape, under either of the names it has been kept under.
+/// Every name the sample tape has been kept under, newest first.
+const TAPE_NAMES: [&str; 3] = [
+    "8mm to VHS to GVUSB2 HuffYUV.avi",
+    "8mm to VHS to GVUSB2.avi",
+    "8mm to VHS to GVUSB2-b.avi",
+];
+
+/// The sample tape, under any of the names it has been kept under.
 ///
 /// These tests pass quietly without it, which is right on another machine
-/// and wrong on this one: the file was renamed once and every render test
-/// here went on passing in no time at all, having rendered nothing.
+/// and wrong on this one: the file was renamed twice, and both times every
+/// render test here went on passing in no time at all, having rendered
+/// nothing. So a machine that has the samples folder but none of these
+/// names is a failure, not a skip.
 fn sample_tape() -> PathBuf {
-    let named = |name: &str| beside_repo(&["..", "Sample Videos", name]);
-    let first = named("8mm to VHS to GVUSB2.avi");
-    if first.is_file() {
-        return first;
+    let folder = beside_repo(&["..", "Sample Videos"]);
+    if let Some(found) = TAPE_NAMES.iter().map(|n| folder.join(n)).find(|p| p.is_file()) {
+        return found;
     }
-    named("8mm to VHS to GVUSB2-b.avi")
+    assert!(
+        !folder.is_dir(),
+        "the sample tape is missing from {} under every known name {:?}: \
+         it was probably renamed again, so add its new name to TAPE_NAMES",
+        folder.display(),
+        TAPE_NAMES
+    );
+    folder.join(TAPE_NAMES[0])
 }
 
 /// Render four seconds of the sample through the generated script.
