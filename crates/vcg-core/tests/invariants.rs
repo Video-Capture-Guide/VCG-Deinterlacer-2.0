@@ -453,3 +453,30 @@ fn an_old_settings_file_without_the_home_movie_fields_still_loads() {
     assert!(back.home_movie);
     assert_eq!(back.home_movie_rate, FilmRate::Fps16);
 }
+
+/// Trims are counted at `VideoFormat::fps`, so it has to be the rate the
+/// export script opens the source at, for every kind of source. The trim
+/// page used the container's rate, which on 1080i AVCHD is the field rate,
+/// and every range landed at twice the time it was picked at.
+#[test]
+fn trims_are_counted_at_the_rate_the_script_opens_the_source_at() {
+    use vcg_core::config::{SourceClass, SourceClassification};
+    use vcg_core::vpy::{generate_vpy, DepsPaths};
+    for format in [VideoFormat::Ntsc, VideoFormat::Pal] {
+        for class in [SourceClass::Sd, SourceClass::Avchd, SourceClass::Hdv] {
+            let c = Config {
+                format,
+                source: SourceClassification { source_class: class, ..SourceClassification::default() },
+                ..Config::default()
+            };
+            let (num, den) = format.frame_rate();
+            let script = generate_vpy(&c, &DepsPaths::new("C:/vs"));
+            assert!(
+                script.contains(&format!("fpsnum={num}, fpsden={den}")),
+                "{format:?} {class:?}\n{script}"
+            );
+        }
+    }
+    assert!((VideoFormat::Ntsc.fps() - 29.97).abs() < 0.001);
+    assert_eq!(VideoFormat::Pal.fps(), 25.0);
+}

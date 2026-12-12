@@ -17,6 +17,26 @@ pub enum VideoFormat {
 }
 
 impl VideoFormat {
+    /// The frame rate every export script opens a source of this standard
+    /// at, as a fraction: NTSC 30000/1001, PAL 25/1.
+    ///
+    /// Source frame numbers — the trim ranges, and the seconds the audio is
+    /// cut at — are counted at this rate and no other. The container's own
+    /// figure is not it: a 1080i AVCHD file reports its field rate, 59.94,
+    /// and trims counted at that landed at twice the time they were picked.
+    pub fn frame_rate(self) -> (u32, u32) {
+        match self {
+            VideoFormat::Ntsc => (30000, 1001),
+            VideoFormat::Pal => (25, 1),
+        }
+    }
+
+    /// `frame_rate` as a number.
+    pub fn fps(self) -> f64 {
+        let (num, den) = self.frame_rate();
+        num as f64 / den as f64
+    }
+
     pub fn is_pal(self) -> bool {
         self == VideoFormat::Pal
     }

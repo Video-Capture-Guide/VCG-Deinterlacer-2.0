@@ -518,10 +518,7 @@ fn plugin_loading(s: &mut Script, config: &Config, deps: &DepsPaths) {
 
 /// Frame rate forced at the decoder, as the Python does, for proper sync.
 fn fps(format: VideoFormat) -> (u32, u32) {
-    match format {
-        VideoFormat::Ntsc => (30000, 1001),
-        VideoFormat::Pal => (25, 1),
-    }
+    format.frame_rate()
 }
 
 fn source_loading(s: &mut Script, config: &Config, deps: &DepsPaths) {

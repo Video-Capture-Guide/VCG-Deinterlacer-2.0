@@ -1562,7 +1562,9 @@ impl App {
             mode: self.mode,
             export_folder: self.export_folder.clone(),
             source_seconds: info.duration,
-            source_fps: info.fps,
+            // The rate the script counts source frames at, which is what the
+            // trim ranges are in. Not `info.fps`: 1080i reports its field rate.
+            source_fps: self.config.format.fps(),
             comparison: self.save_comparison,
             save_log: self.save_log,
             save_settings: self.save_settings,

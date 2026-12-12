@@ -52,7 +52,9 @@ pub fn trim_page(ui: &mut egui::Ui, app: &mut App) -> PageAction {
         return action;
     };
 
-    let fps = if info.fps > 0.0 { info.fps } else { 25.0 };
+    // Frames as the export script numbers them. The container's rate is the
+    // field rate on 1080i, which put every range at twice its time.
+    let fps = app.config.format.fps();
     let total_frames = ((info.duration * fps).round() as i64).max(1);
     let inner = COLUMN - 34.0;
 
