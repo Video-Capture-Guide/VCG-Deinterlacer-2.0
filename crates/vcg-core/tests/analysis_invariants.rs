@@ -395,12 +395,16 @@ fn cast_direction_and_the_u_v_tie_break() {
     assert_eq!(cast(9.9, 0.0), None);
 }
 
+/// The correction takes half the cast away, towards neutral, never past it.
+/// Taking all of it assumed every scene averages grey, and turned warm
+/// tungsten-lit footage grey-blue.
 #[test]
-fn the_cast_correction_cancels_the_offset() {
+fn the_cast_correction_takes_half_the_offset_away() {
     let c = color_data(&[stats(&[("UAVG", 140.0), ("VAVG", 120.0)])]).unwrap();
-    assert_eq!(c.u_correction, -c.u_offset);
-    assert_eq!(c.v_correction, -c.v_offset);
-    assert_eq!(c.u_avg + c.u_correction, 128.0);
+    assert_eq!(c.u_correction, -6.0);
+    assert_eq!(c.v_correction, 4.0);
+    assert_eq!(c.u_avg + c.u_correction, 134.0, "halfway back to neutral");
+    assert_eq!(c.v_avg + c.v_correction, 124.0, "halfway back to neutral");
 }
 
 #[test]

@@ -675,7 +675,7 @@ fn color_tint(report: &Report) -> Option<Finding> {
                 tag: Tag::FixRecommended,
                 tag_text: None,
                 explanation: format!("The picture has a {direction} tint."),
-                action: Some("neutralise the tint".into()),
+                action: Some("reduce the tint".into()),
                 details,
                 note,
                 notice_title: "Colors lean one way".into(),

@@ -75,7 +75,8 @@ pub struct ColorData {
     pub v_std: f64,
     pub color_cast: Option<ColorCast>,
     pub sat_issue: Option<SaturationIssue>,
-    /// The shift to apply to cancel the cast — the negated offset.
+    /// The shift to apply against the cast: the negated offset, times
+    /// `AUTO_FIX_SHARE`. Half of it, not all of it — see there.
     pub u_correction: f64,
     pub v_correction: f64,
 }
@@ -85,6 +86,16 @@ pub struct ColorData {
 /// The original threshold of 3 (2.3%) was normal analog variation and far too
 /// aggressive.
 const CAST_THRESHOLD: f64 = 10.0;
+
+/// How much of a consistent cast the correction takes away.
+///
+/// It took all of it, which assumes the average of every scene is grey. It
+/// is not: a room lit by tungsten bulbs is meant to look warm, and removing
+/// the whole measured offset turned the wedding sample's skin grey-blue and
+/// the 8mm sample's whites blue. Half the offset, compared side by side on
+/// both, takes the tape's wash out and leaves the light the scene was shot
+/// in.
+pub const AUTO_FIX_SHARE: f64 = 0.5;
 
 /// Returns `None` when no U or V samples were collected, as the Python does.
 pub fn color_data(runs: &[SignalStatsRun]) -> Option<ColorData> {
@@ -148,8 +159,8 @@ pub fn color_data(runs: &[SignalStatsRun]) -> Option<ColorData> {
         v_std,
         color_cast,
         sat_issue,
-        u_correction: -u_offset,
-        v_correction: -v_offset,
+        u_correction: -u_offset * AUTO_FIX_SHARE,
+        v_correction: -v_offset * AUTO_FIX_SHARE,
     })
 }
 

@@ -1593,11 +1593,11 @@ static COLOUR_TINT: ChoicePage = ChoicePage {
             note: "",
         },
         Opt {
-            label: "Remove the measured cast",
-            note: "Shifts the color back to neutral by the amount measured.",
+            label: "Reduce the measured cast",
+            note: "Takes half the measured tint away, keeping the warmth of the light the scene was shot in.",
         },
         Opt {
-            label: "Remove the cast and lift saturation",
+            label: "Reduce the cast and lift saturation",
             note: "For tape that has gone flat as well as off-color.",
         },
         Opt {
@@ -1626,7 +1626,7 @@ static COLOUR_TINT: ChoicePage = ChoicePage {
         }
     },
     details: &[
-        "The cast is measured as the average U and V offset from neutral (128) across sampled frames, and the correction is a flat shift of the chroma planes by that amount. It is deliberately a constant offset, not a curve: a tape's cast comes from the chemistry and the deck, and is the same across the whole recording.",
+        "The cast is measured as the average U and V offset from neutral (128) across sampled frames, and the correction is a flat shift of the chroma planes by half that amount. Half, because the average of a scene is not always grey: a room lit by bulbs is meant to look warm, and taking the whole offset away turns its skin tones cold. It is deliberately a constant offset, not a curve: a tape's cast comes from the chemistry and the deck, and is the same across the whole recording.",
         "Only a cast the probe judged *consistent* is offered. A large but scattered offset is scene content — a lot of sky, a lot of grass — and shifting for that would drain the color out of the scene.",
         "Saturation changes are applied in the same pass. Boosting saturation on a tape with chroma noise will boost the noise too, so if the picture is both dull and noisy, set the noise filter first and come back.",
     ],
