@@ -843,16 +843,73 @@ fn stretching_without_a_measurement_changes_nothing() {
 }
 
 /// Measured nonsense — a white point at or below the black point — must not
-/// produce a filter at all. Dividing by that range would invert the picture.
+/// produce a stretch. Dividing by that range would invert the picture. The
+/// legal clamp that ends the chain still runs, and is the identity inside
+/// 16-235.
 #[test]
-fn an_impossible_measurement_emits_no_filter() {
+fn an_impossible_measurement_emits_no_stretch() {
     let s = script(&Config {
         levels_adjustment: LevelsAdjustment::Stretch,
         levels_black: 200,
         levels_white: 40,
         ..Config::default()
     });
-    assert!(!s.contains("core.std.Levels"), "{s}");
+    let calls: Vec<&str> = s.lines().filter(|l| l.contains("core.std.Levels")).collect();
+    assert_eq!(calls.len(), 1, "{s}");
+    assert!(calls[0].contains("min_in=4096, max_in=60160, min_out=4096, max_out=60160"), "{s}");
+}
+
+/// Stretch expands, never squeezes. The DV PAL sample measured its white
+/// above 235; mapping that down to 235 pulled every highlight with it and
+/// bright skin went grey. An end already past the limit stays at the limit.
+#[test]
+fn stretching_never_squeezes_an_end_already_past_the_legal_limit() {
+    let s = script(&Config {
+        levels_adjustment: LevelsAdjustment::Stretch,
+        levels_black: 40,
+        levels_white: 250,
+        ..Config::default()
+    });
+    assert!(s.contains("Levels(clip, min_in=10240, max_in=60160, min_out=4096"), "{s}");
+    assert!(!s.contains("max_in=64000"), "white squeezed down from 250:\n{s}");
+
+    let s = script(&Config {
+        levels_adjustment: LevelsAdjustment::Stretch,
+        levels_black: 4,
+        levels_white: 200,
+        ..Config::default()
+    });
+    assert!(s.contains("Levels(clip, min_in=4096, max_in=51200, min_out=4096"), "{s}");
+}
+
+/// The clamp is the last thing done to the picture. Before the resize, the
+/// upscale and the grain, each of those put values back below 16.
+#[test]
+fn the_legal_clamp_comes_after_every_resize_and_the_grain() {
+    use vcg_core::vpy::{generate_stage_preview_vpy, PreviewStage};
+    for levels_adjustment in [LevelsAdjustment::Clamp, LevelsAdjustment::Stretch] {
+        let c = Config {
+            levels_adjustment,
+            levels_black: 40,
+            levels_white: 200,
+            upscale_enabled: true,
+            grain_strength: 2.0,
+            ..Config::default()
+        };
+        let s = script(&c);
+        let clamp = s.rfind("Levels(clip, min_in=4096, max_in=60160").expect("a clamp");
+        for earlier in ["grain.Add", "nnedi3", "Spline36(clip, width=640"] {
+            if let Some(at) = s.find(earlier) {
+                assert!(at < clamp, "{earlier} after the clamp ({levels_adjustment:?})\n{s}");
+            }
+        }
+        assert!(s.contains("grain.Add"), "{s}");
+        assert!(clamp < s.rfind("clip.set_output()").unwrap(), "{s}");
+
+        // The preview, in the same order.
+        let p = generate_stage_preview_vpy(&c, &deps(), PreviewStage::Levels, true);
+        assert!(p.find("grain.Add").unwrap() < p.rfind("Levels(clip, min_in=4096, max_in=60160").unwrap(), "{p}");
+    }
 }
 
 // ── Frame rate ──────────────────────────────────────────────────────────────

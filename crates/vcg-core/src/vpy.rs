@@ -331,11 +331,12 @@ pub fn generate_vpy(config: &Config, deps: &DepsPaths) -> String {
     legacy_chroma_shift(&mut s, config);
     dropout_removal(&mut s, config);
     color_correction(&mut s, config);
-    levels(&mut s, config);
+    levels_tone(&mut s, config);
     par_and_output_sizing(&mut s, config, overscan_sar);
     upscale(&mut s, config, deps);
     matrix_601_to_709(&mut s, config);
     grain(&mut s, config);
+    legal_clamp(&mut s, config);
     // After the grain and everything else that looks at neighbouring frames.
     film_output_clock(&mut s, config);
     tag_colorspace(&mut s, config);
@@ -1774,46 +1775,68 @@ fn color_correction(s: &mut Script, config: &Config) {
 /// of footage that needed nothing done to it, under a label saying "clamp".
 ///
 /// 16-bit limited luma: 16x256=4096 (black), 235x256=60160 (white).
+/// The whole levels stage, as the Details panel shows it: the stretch, if
+/// any, and the clamp to the legal range that ends the chain.
 fn levels(s: &mut Script, config: &Config) {
-    match config.levels_adjustment {
-        LevelsAdjustment::None => {}
-        LevelsAdjustment::Clamp => {
-            // Identity inside the window, cut outside it. `std.Levels` clamps
-            // anything beyond [min_in, max_in] to the output limits, so
-            // mapping the legal window onto itself is exactly a clamp:
-            // measured, 16 stays 16 and 235 stays 235, while 0 and 255 are
-            // pulled to the limits.
-            s.push("# Clamp luma to the legal range: 16-235 passes through untouched,");
-            s.push("# anything outside is cut to the limit (4096-60160 in 16-bit)");
-            s.push("clip = core.std.Levels(clip, min_in=4096, max_in=60160, min_out=4096, max_out=60160, planes=[0])");
-            s.gap();
-        }
-        LevelsAdjustment::Stretch => {
-            // Where this picture actually starts and ends, expanded to fill
-            // the window. Stretching against a fixed 0-255 input, as the
-            // Python does, is not a stretch at all — the input range has to
-            // be the measured one or there is nothing being stretched.
-            let black = config.levels_black as u32 * 256;
-            let white = config.levels_white as u32 * 256;
-            if white <= black {
-                // Nothing measured, or measured nonsense. Leave the picture
-                // alone rather than invent a transform for it.
-                s.push("# Stretch luma: no usable black and white point measured, so");
-                s.push("# the picture is left as it is");
-                s.gap();
-                return;
-            }
-            s.push(format!(
-                "# Stretch luma: this picture's own {}-{} expanded to fill the legal",
-                config.levels_black, config.levels_white
-            ));
-            s.push("# range 16-235 (4096-60160 in 16-bit). Anything beyond is clipped.");
-            s.push(format!(
-                "clip = core.std.Levels(clip, min_in={black}, max_in={white}, min_out=4096, max_out=60160, planes=[0])"
-            ));
-            s.gap();
-        }
+    levels_tone(s, config);
+    legal_clamp(s, config);
+}
+
+/// The stretch, where the tone work is done: before any resize.
+fn levels_tone(s: &mut Script, config: &Config) {
+    if config.levels_adjustment != LevelsAdjustment::Stretch {
+        return;
     }
+    // Where this picture actually starts and ends, expanded to fill the
+    // window. Stretching against a fixed 0-255 input, as the Python does, is
+    // not a stretch at all — the input range has to be the measured one or
+    // there is nothing being stretched.
+    //
+    // Expanded, never squeezed. A picture whose white was measured above 235
+    // had that white mapped down to 235, which pulled every highlight down
+    // with it: on the DV PAL sample, bright skin turned visibly grey. An end
+    // already past the legal limit stays at the limit and what lies beyond is
+    // cut, which is what a picture with legal mid-tones needs.
+    let black = config.levels_black.max(16);
+    let white = config.levels_white.min(235);
+    if white <= black {
+        // Nothing measured, or measured nonsense. Leave the picture alone
+        // rather than invent a transform for it.
+        s.push("# Stretch luma: no usable black and white point measured, so");
+        s.push("# the picture is left as it is");
+        s.gap();
+        return;
+    }
+    s.push(format!(
+        "# Stretch luma: this picture's own {}-{} (measured {}-{}) expanded to fill",
+        black, white, config.levels_black, config.levels_white
+    ));
+    s.push("# the legal range 16-235 (4096-60160 in 16-bit). Never squeezed: an end");
+    s.push("# already past the limit stays at it.");
+    s.push(format!(
+        "clip = core.std.Levels(clip, min_in={}, max_in={}, min_out=4096, max_out=60160, planes=[0])",
+        black as u32 * 256,
+        white as u32 * 256
+    ));
+    s.gap();
+}
+
+/// The cut to the legal range, for either levels choice. The last thing done
+/// to the picture: a clamp before the resize, the upscale or the grain was
+/// undone by each of them, all of which put values back below 16.
+fn legal_clamp(s: &mut Script, config: &Config) {
+    if config.levels_adjustment == LevelsAdjustment::None {
+        return;
+    }
+    // Identity inside the window, cut outside it. `std.Levels` clamps
+    // anything beyond [min_in, max_in] to the output limits, so mapping the
+    // legal window onto itself is exactly a clamp: measured, 16 stays 16 and
+    // 235 stays 235, while 0 and 255 are pulled to the limits.
+    s.push("# Clamp luma to the legal range: 16-235 passes through untouched,");
+    s.push("# anything outside is cut to the limit (4096-60160 in 16-bit).");
+    s.push("# Last, so no resize, upscale or grain after it can undo it.");
+    s.push("clip = core.std.Levels(clip, min_in=4096, max_in=60160, min_out=4096, max_out=60160, planes=[0])");
+    s.gap();
 }
 
 // ── Sizing ──────────────────────────────────────────────────────────────────
@@ -2234,11 +2257,15 @@ fn stage_preview(
     if on(PreviewStage::ColorTint) {
         color_correction(&mut s, config);
     }
+    // In the export's order: the stretch, the grain, then the clamp.
     if on(PreviewStage::Levels) {
-        levels(&mut s, config);
+        levels_tone(&mut s, config);
     }
     if on(PreviewStage::FilmGrain) {
         grain(&mut s, config);
+    }
+    if on(PreviewStage::Levels) {
+        legal_clamp(&mut s, config);
     }
     // Only on its own page: it changes nothing a reader of any other page
     // could see, and it would put a depth change in front of every scope.
