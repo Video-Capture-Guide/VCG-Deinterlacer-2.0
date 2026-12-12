@@ -963,3 +963,23 @@ fn nearest_projector_speed_tolerates_a_drifting_motor_and_no_more() {
     assert_eq!(FilmRate::nearest(30.0), None);
     assert_eq!(FilmRate::nearest(0.0), None);
 }
+
+/// Analog tape is held to a lower noise bar than DV, DVD or HD: three tapes
+/// the stress test found Moderate helped (YDIF 8.4-10.5) were called clean
+/// under the general one.
+#[test]
+fn analog_tape_has_a_lower_noise_bar() {
+    use vcg_core::analysis::classify::{noise_for, NoiseVerdict};
+    let run = |tout: f64, ydif: f64| stats(&[("TOUT", tout), ("YDIF", ydif)]);
+    // The wedding tape, as measured.
+    let wedding = [run(0.0017, 8.4)];
+    assert_eq!(noise_for(&wedding, false).noise_level, NoiseVerdict::Clean);
+    assert_eq!(noise_for(&wedding, true).noise_level, NoiseVerdict::Light);
+    assert_eq!(noise_for(&wedding, true).recommendation, vcg_core::analysis::Recommendation::Moderate);
+    // A still test pattern on tape, and the Nutcracker clip, stay clean.
+    assert_eq!(noise_for(&[run(0.0058, 1.8)], true).noise_level, NoiseVerdict::Clean);
+    assert_eq!(noise_for(&[run(0.0015, 4.4)], true).noise_level, NoiseVerdict::Clean);
+    // And Moderate and Heavy are unchanged by it.
+    assert_eq!(noise_for(&[run(0.05, 5.0)], true).noise_level, noise_for(&[run(0.05, 5.0)], false).noise_level);
+    assert_eq!(noise_for(&[run(0.1, 5.0)], true).noise_level, NoiseVerdict::Heavy);
+}

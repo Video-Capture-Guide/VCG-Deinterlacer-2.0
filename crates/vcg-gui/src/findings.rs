@@ -130,7 +130,8 @@ impl Check {
                         .noise
                         .as_ref()
                         .map(|n| match n.noise_level {
-                            NoiseVerdict::Heavy => NoiseLevel::Heavy,
+                            // Heavy is offered on analog tape only.
+                            NoiseVerdict::Heavy if config.is_analog_tape() => NoiseLevel::Heavy,
                             _ => NoiseLevel::Moderate,
                         })
                         .unwrap_or(NoiseLevel::Moderate)
@@ -581,6 +582,27 @@ fn halos(report: &Report) -> Option<Finding> {
         h.halo_ratio * 100.0,
         h.edges_analyzed
     );
+
+    // Not offered on analog tape: see `settings::TAPE_HALOS`. Reported, so
+    // the reader knows the outlines were seen, but not as a fix.
+    if h.halo_level != HaloLevel::Clean && report.is_analog_tape() {
+        return Some(Finding {
+            check: Check::Halos,
+            title: "Bright outlines around edges".into(),
+            tag: Tag::Info,
+            tag_text: Some("Left alone on tape".into()),
+            explanation: "Some edges have a bright outline from the VCR or camcorder.                           Halo removal is not offered for analog tape: the outlines sit                           right against the edge, where it cannot reach them without                           softening the whole picture."
+                .into(),
+            action: None,
+            details,
+            note: None,
+            notice_title: "Faint outlines around edges".into(),
+            notice_text: "Some edges have a thin bright line around them, added by the VCR or camcorder."
+                .into(),
+            meaning: None,
+            film_line: None,
+        });
+    }
 
     if h.halo_level == HaloLevel::Clean {
         return Some(Finding {

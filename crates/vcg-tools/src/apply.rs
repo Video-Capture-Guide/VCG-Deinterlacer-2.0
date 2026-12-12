@@ -107,6 +107,20 @@ pub fn apply_report(config: &mut Config, report: &Report, mode: Mode) {
         // the user switched down from another mode, nothing optional survives.
         config.clear_enhancements();
     }
+
+    // Heavy denoise is for analog tape only. On DV, a DVD or HD it removed
+    // no more noise than Moderate in the stress test and cost 3 dB more of
+    // the picture, so it is not offered there, and a Heavy carried in from
+    // a settings file or another source comes down to Moderate.
+    if config.noise_level == NoiseLevel::Heavy && !config.is_analog_tape() {
+        config.noise_level = NoiseLevel::Moderate;
+    }
+    // And halo removal is not offered on analog tape: on the Video8 sample
+    // it removed almost none of the outlines at any setting, because they
+    // sit hard against the edge where FineDehalo's mask protects the edge.
+    if config.is_analog_tape() {
+        config.dehalo_mode = DehaloMode::None;
+    }
 }
 
 /// Findings the output is wrong without.

@@ -21,7 +21,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use vcg_core::analysis::classify::{
-    bleeding, color_data, levels, noise, BleedingAnalysis, ColorData, Levels, NoiseAnalysis,
+    bleeding, color_data, levels, noise_for, BleedingAnalysis, ColorData, Levels, NoiseAnalysis,
 };
 use vcg_core::analysis::halo::{self, EdgeTally, HaloAnalysis, LumaPlane};
 use vcg_core::analysis::cadence::{self, Cadence, CadenceWindow};
@@ -137,6 +137,26 @@ pub struct Report {
     pub spawns: u32,
     /// Probes that failed, with why, rather than silently reporting defaults.
     pub warnings: Vec<String>,
+}
+
+impl Report {
+    /// Whether the file is an analog tape capture: VHS, Video8, Hi8, Betamax
+    /// and the like, through a capture card. Not DV (a digital recording,
+    /// even off a camcorder tape), not a DVD, and not HD. The same test as
+    /// `Config::is_analog_tape`, read before a config exists, so that the
+    /// noise probe can use the tape bar.
+    pub fn is_analog_tape(&self) -> bool {
+        let sd = self
+            .classification
+            .as_ref()
+            .is_none_or(|c| c.source_class == SourceClass::Sd);
+        let card = self
+            .par
+            .as_ref()
+            .and_then(|p| p.capture_method)
+            .is_none_or(|m| m == vcg_core::analysis::probe::DetectedCaptureMethod::Sd);
+        sd && card
+    }
 }
 
 /// Progress callback: (probe name, completed, total).
@@ -351,7 +371,9 @@ pub fn probe_file(
             }
         }
         if !runs.is_empty() {
-            ctx.report.noise = Some(noise(&runs));
+            // Tape gets the lower bar; see `classify::LIGHT_NOISE_ON_TAPE`.
+            let tape = ctx.report.is_analog_tape();
+            ctx.report.noise = Some(noise_for(&runs, tape));
         }
     }
 

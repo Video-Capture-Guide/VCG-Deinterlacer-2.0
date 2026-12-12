@@ -443,7 +443,11 @@ fn print_report(r: &Report, elapsed: std::time::Duration) {
                 },
                 h.halo_ratio * 100.0,
                 h.edges_analyzed,
-                rec(h.recommendation),
+                if r.is_analog_tape() {
+                    "none (not offered on analog tape)".to_string()
+                } else {
+                    rec(h.recommendation).to_string()
+                },
             ),
         ),
     }

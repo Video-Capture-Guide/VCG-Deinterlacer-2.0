@@ -944,6 +944,19 @@ impl Config {
     /// True when the source is already HD-class and BT.709.
     ///
     /// HD sources skip all cropping and all PAR correction.
+    /// True for an analog tape capture: VHS, Video8, Hi8 and the like, through
+    /// a capture card. Not DV, which is a digital recording even when it came
+    /// off a camcorder tape, not a DVD, and not HD.
+    ///
+    /// Tape is where noise and wide halos are at their worst, so it is the
+    /// one source offered Heavy denoise, held to the lower noise bar, and
+    /// given the wide-radius dehalo.
+    pub fn is_analog_tape(&self) -> bool {
+        self.capture_method == CaptureMethod::Sd
+            && self.source.source_class == SourceClass::Sd
+            && !self.source.from_disc
+    }
+
     pub fn is_hd_source(&self) -> bool {
         matches!(
             self.source.source_class,

@@ -88,9 +88,13 @@ pub fn settings_page(ui: &mut egui::Ui, app: &mut App, step: Step) -> Option<Pag
     // other than the one the reel ran at, some film frames are shown twice;
     // a speck on two frames running is kept as picture, and on a tape rebuilt
     // at 24 instead of 18.61 the filter did half its work.
-    if step == Step::FilmDirt
-        && let Some(note) = film_speed_warning(app)
-    {
+    let note = match step {
+        Step::FilmDirt => film_speed_warning(app),
+        Step::Halos if !app.config.is_analog_tape() => None,
+        Step::Halos => Some(TAPE_HALOS.to_string()),
+        _ => None,
+    };
+    if let Some(note) = note {
         egui::Frame::NONE
             .fill(theme::fix_soft())
             .corner_radius(theme::RADIUS_SMALL)
@@ -129,6 +133,11 @@ pub fn settings_page(ui: &mut egui::Ui, app: &mut App, step: Step) -> Option<Pag
     theme::card().show(ui, |ui| {
         ui.set_width(inner);
         for (i, opt) in page.options.iter().enumerate() {
+            // An option this source is not offered is left off the list,
+            // unless it is somehow the one already chosen.
+            if i != current && !offered(step, &app.config, i) {
+                continue;
+            }
             if option_row(ui, inner, i == current, opt, i == recommended_index(app, step)) {
                 (page.set)(&mut app.config, i);
                 if step == Step::ColorTint {
@@ -1119,11 +1128,16 @@ fn recommended_index(app: &App, step: Step) -> usize {
             usize::MAX,
             |n| match n.recommendation {
                 vcg_core::analysis::Recommendation::Heavy
-                | vcg_core::analysis::Recommendation::Strong => 2,
+                | vcg_core::analysis::Recommendation::Strong
+                    if app.config.is_analog_tape() =>
+                {
+                    HEAVY
+                }
                 vcg_core::analysis::Recommendation::None => 0,
                 _ => 1,
             },
         ),
+        Step::Halos if app.config.is_analog_tape() => 0,
         Step::Halos => report.halo.as_ref().filter(|h| h.analyzed).map_or(
             usize::MAX,
             |h| match h.recommendation {
@@ -1632,6 +1646,34 @@ static COLOUR_TINT: ChoicePage = ChoicePage {
     ],
 };
 
+/// The Noise page's Heavy option.
+const HEAVY: usize = 2;
+
+/// Whether option `i` of a page is offered for this source.
+///
+/// Heavy denoise is for analog tape only: on DV, a DVD or HD it removed no
+/// more noise than Moderate in the stress test and cost more of the picture.
+/// Halo removal is the other way round: it is not offered on analog tape,
+/// for the reason in `TAPE_HALOS`.
+fn offered(step: Step, config: &Config, i: usize) -> bool {
+    let tape = config.is_analog_tape();
+    match step {
+        Step::Noise => i != HEAVY || tape,
+        Step::Halos => i == 0 || !tape,
+        _ => true,
+    }
+}
+
+/// Why the Halos page offers nothing on analog tape.
+///
+/// Measured on the Video8 sample in December 2026: its halos are narrow
+/// bright rims hard against the edge, 2-3 pixels, inside the band FineDehalo
+/// protects as edge. Light and Strong left 38.7% of its edges haloed against
+/// 40.5% with none, and no radius or threshold did better. Plain DeHalo_alpha,
+/// without the mask, took it to 27-30% but cost 9-14% of the detail and left a
+/// dark rim where the bright one had been.
+const TAPE_HALOS: &str = "Halo removal is not offered for analog tape. The outlines a VCR or camcorder adds sit right against the edge, where this filter cannot reach them without softening the whole picture. Tested on Video8, it removed almost none of them.";
+
 static NOISE: ChoicePage = ChoicePage {
     title: "Noise",
     lead: "Tape adds a fine, restless speckle that was never in the room. Removing it makes the picture calmer and the file smaller — but push too hard and real detail goes with it.",
@@ -1646,18 +1688,18 @@ static NOISE: ChoicePage = ChoicePage {
         },
         Opt {
             label: "Heavy",
-            note: "For badly degraded tape. Can soften detail and smear movement.",
+            note: "For badly degraded VHS or Video8 tape. Can soften detail and smear movement. Offered on analog tape only.",
         },
     ],
     get: |c| match c.noise_level {
         NoiseLevel::None => 0,
         NoiseLevel::Moderate => 1,
-        NoiseLevel::Heavy => 2,
+        NoiseLevel::Heavy => HEAVY,
     },
     set: |c, i| {
         c.noise_level = match i {
             1 => NoiseLevel::Moderate,
-            2 => NoiseLevel::Heavy,
+            HEAVY => NoiseLevel::Heavy,
             _ => NoiseLevel::None,
         }
     },
@@ -2286,6 +2328,27 @@ mod tests {
         assert_eq!(share(0.00001), "a handful of pixels");
         assert_eq!(share(0.0002), "0.02% of the picture");
         assert_eq!(share(0.071), "7.1% of the picture");
+    }
+
+    /// Heavy denoise is offered on analog tape only, and halo removal
+    /// everywhere but analog tape.
+    #[test]
+    fn tape_and_digital_sources_are_offered_different_options() {
+        let tape = Config::default();
+        assert!(tape.is_analog_tape(), "an unanalysed SD capture is tape");
+        let mut dv = Config::default();
+        dv.capture_method = vcg_core::config::CaptureMethod::Dv;
+        assert!(!dv.is_analog_tape());
+
+        assert!(offered(Step::Noise, &tape, HEAVY));
+        assert!(!offered(Step::Noise, &dv, HEAVY));
+        assert!(offered(Step::Noise, &dv, 1));
+        for i in 1..HALOS.options.len() {
+            assert!(!offered(Step::Halos, &tape, i), "{}", HALOS.options[i].label);
+            assert!(offered(Step::Halos, &dv, i));
+        }
+        assert!(offered(Step::Halos, &tape, 0), "leaving edges alone is always there");
+        assert_eq!(NOISE.options[HEAVY].label, "Heavy");
     }
 
     /// Every page must round-trip: select option i, read it back as i. A

@@ -258,7 +258,28 @@ fn severity(v: NoiseVerdict) -> u8 {
     }
 }
 
+/// Judge noise on any source. See `noise_for`.
 pub fn noise(runs: &[SignalStatsRun]) -> NoiseAnalysis {
+    noise_for(runs, false)
+}
+
+/// The bar for Light noise, as (TOUT, YDIF): above either, denoising is
+/// recommended. Analog tape gets a lower one.
+///
+/// Measured in the December 2026 stress test: Moderate cut the noise of
+/// three analog tapes (Sloane, the wedding, HuffYUV, at YDIF 8.4-10.5) by
+/// about 30% for 1-3% of their detail, and each was called clean under the
+/// general bar. Tape noise is in every frame of a VHS or Video8 capture; a
+/// camcorder's DV, a DVD or an HD file is a digital recording with far less
+/// of it, and keeps the general bar so a busy scene is not taken for noise.
+/// At 8 the clean digital samples (a DVD at 2.4, an HD file at 2.3) and a
+/// still test pattern on tape (1.8) stay clean.
+pub const LIGHT_NOISE: (f64, f64) = (0.012, 12.0);
+pub const LIGHT_NOISE_ON_TAPE: (f64, f64) = (0.008, 8.0);
+
+/// Judge noise, with the lower bar when the source is analog tape.
+pub fn noise_for(runs: &[SignalStatsRun], analog_tape: bool) -> NoiseAnalysis {
+    let (light_tout, light_ydif) = if analog_tape { LIGHT_NOISE_ON_TAPE } else { LIGHT_NOISE };
     let diff: Vec<f64> = runs.iter().flat_map(|r| r.ydif.iter().copied()).collect();
     let variance: Vec<f64> = runs.iter().flat_map(|r| r.tout.iter().copied()).collect();
 
@@ -286,12 +307,12 @@ pub fn noise(runs: &[SignalStatsRun]) -> NoiseAnalysis {
             super::Recommendation::Moderate,
             if avg_variance > 0.03 { NoiseTrigger::Tout } else { NoiseTrigger::Ydif },
         )
-    } else if avg_variance > 0.012 || avg_diff > 12.0 {
+    } else if avg_variance > light_tout || avg_diff > light_ydif {
         // Light noise still recommends moderate denoising.
         (
             NoiseVerdict::Light,
             super::Recommendation::Moderate,
-            if avg_variance > 0.012 { NoiseTrigger::Tout } else { NoiseTrigger::Ydif },
+            if avg_variance > light_tout { NoiseTrigger::Tout } else { NoiseTrigger::Ydif },
         )
     } else {
         (NoiseVerdict::Clean, super::Recommendation::None, NoiseTrigger::Tout)

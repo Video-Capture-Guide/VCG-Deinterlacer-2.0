@@ -347,12 +347,54 @@ fn automatic_mode_applies_what_was_measured() {
     let mut config = Config::default();
     apply_report(&mut config, &awful_tape(), Mode::EnhanceAutomatically);
 
+    assert!(config.is_analog_tape(), "the premise of this test");
     assert_eq!(config.noise_level, NoiseLevel::Heavy);
-    assert_eq!(config.dehalo_mode, DehaloMode::Strong);
+    // Halo removal is not offered on analog tape; see the test below.
+    assert_eq!(config.dehalo_mode, DehaloMode::None);
     assert_eq!(config.color_correction, ColorCorrection::AutoFix);
     assert_eq!(config.u_correction, -22.0);
     assert_eq!(config.v_correction, 18.0);
     assert!(!config.is_structural_only());
+}
+
+/// The same bad tape, recorded as DV: Heavy denoise is for analog tape only
+/// and comes down to Moderate, while halo removal is offered and applied.
+#[test]
+fn heavy_denoise_is_for_analog_tape_and_dehalo_for_everything_else() {
+    let mut dv = awful_tape();
+    if let Some(p) = dv.par.as_mut() {
+        p.capture_method = Some(DetectedCaptureMethod::Dv);
+    }
+    assert!(!dv.is_analog_tape());
+    assert!(awful_tape().is_analog_tape());
+    let mut config = Config::default();
+    apply_report(&mut config, &dv, Mode::EnhanceAutomatically);
+    assert!(!config.is_analog_tape());
+    assert_eq!(config.noise_level, NoiseLevel::Moderate);
+    assert_eq!(config.dehalo_mode, DehaloMode::Strong);
+
+    // A DVD is not tape either.
+    let mut dvd = awful_tape();
+    if let Some(p) = dvd.par.as_mut() {
+        p.capture_method = Some(DetectedCaptureMethod::Dvd);
+    }
+    let mut config = Config::default();
+    apply_report(&mut config, &dvd, Mode::EnhanceAutomatically);
+    assert!(!config.is_analog_tape());
+    assert_eq!(config.noise_level, NoiseLevel::Moderate);
+
+    // And a choice carried in by hand is held to the same rule, in the mode
+    // where every setting is the user's own.
+    for (report, tape) in [(awful_tape(), true), (dv, false)] {
+        let mut config = Config {
+            noise_level: NoiseLevel::Heavy,
+            dehalo_mode: DehaloMode::Light,
+            ..Config::default()
+        };
+        apply_report(&mut config, &report, Mode::EnhanceManually);
+        assert_eq!(config.noise_level == NoiseLevel::Heavy, tape);
+        assert_eq!(config.dehalo_mode == DehaloMode::Light, !tape);
+    }
 }
 
 /// Levels are the exception: automatic mode measures them and says so, but
