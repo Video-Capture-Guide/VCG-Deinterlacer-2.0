@@ -293,6 +293,14 @@ pub fn stage_snippet(config: &Config, stage: PreviewStage) -> String {
     s.finish().trim_end().to_string()
 }
 
+/// The dropout stage on its own, for rendering against a made-up clip. It
+/// has no settings page of its own, so `stage_snippet` does not cover it.
+pub fn dropout_snippet(config: &Config) -> String {
+    let mut s = Script::new();
+    dropout_removal(&mut s, config);
+    s.finish()
+}
+
 /// Generate the complete VapourSynth script.
 pub fn generate_vpy(config: &Config, deps: &DepsPaths) -> String {
     let mut s = Script::new();
@@ -1696,12 +1704,109 @@ fn legacy_chroma_shift(s: &mut Script, config: &Config) {
     }
 }
 
+/// How far a pixel has to jump from both neighbouring frames to count as a
+/// dropout, in 8-bit levels: well above tape grain and QTGMC's shimmer, well
+/// below a dropout streak, which is a near-white or near-black flash.
+pub const DROPOUT_SPIKE: u32 = 24;
+/// How closely the two neighbouring frames have to agree for the spot to
+/// count as still, in 8-bit levels. Above it the picture is moving there,
+/// and a jump in a moving picture is motion, not a dropout.
+pub const DROPOUT_STILL: u32 = 10;
+/// How far around a pixel the neighbouring frames have to agree, in pixels.
+pub const DROPOUT_STILL_REACH: u32 = 6;
+/// The narrowest flash counted as a dropout, in pixels. Tape dropouts are
+/// horizontal streaks; anything narrower is a pole, a limb or an edge.
+pub const DROPOUT_WIDTH: u32 = 9;
+/// The shortest flash that is picture rather than a dropout, in rows. A
+/// dropout is a line or two of one field, a few rows once bobbed; a camera
+/// flash, or a clipped white shape on the move, is far taller.
+pub const DROPOUT_TALL: u32 = 7;
+
 fn dropout_removal(s: &mut Script, config: &Config) {
-    if config.dropout_removal {
-        s.push("# Dropout removal");
-        s.push("clip = core.rgvs.Clense(clip)");
-        s.gap();
+    if !config.dropout_removal {
+        return;
     }
+    // It was a 3-frame temporal median over the whole picture (rgvs.Clense).
+    // A median of three frames is the middle value at every pixel, so every
+    // moving edge was blended with where it had been and where it was going:
+    // marchers in the parade sample came out with double and triple
+    // outlines, and footage with no dropouts at all lost 6-22% of its detail.
+    //
+    // A dropout is a flash in one frame that the frames either side do not
+    // have, so these tests, all of which must pass:
+    //
+    // * The pixel jumps the same way away from both neighbouring frames.
+    // * The neighbours agree with each other, not only at the pixel but all
+    //   around it. Agreement at the pixel alone is not stillness: a thin
+    //   pole crossing a pan is background in the frame before and the frame
+    //   after, so they agree exactly where it is, and the first version of
+    //   this carved holes in every pole and limb of the parade sample's pan.
+    //   Something that moves leaves a disagreement next to itself.
+    // * The flash is a horizontal streak, as tape dropouts are: unlike the
+    //   rows just above and below it in its own frame, under `DROPOUT_TALL`
+    //   rows tall, and at least `DROPOUT_WIDTH` pixels wide. Poles, limbs,
+    //   edges and a photographer's flash never qualify.
+    //
+    // What passes is replaced by the neighbours' average. A dropout on
+    // something moving is left, which is the price of leaving motion alone.
+    let spike = DROPOUT_SPIKE * 256;
+    let still = DROPOUT_STILL * 256;
+    let reach = DROPOUT_STILL_REACH;
+    let half = (DROPOUT_WIDTH - 1) / 2;
+    s.push("# Dropout removal: replace a pixel only where it flashes away from both");
+    s.push(format!(
+        "# neighbouring frames (by over {DROPOUT_SPIKE} levels, the same way), those frames agree"
+    ));
+    s.push(format!(
+        "# (within {DROPOUT_STILL} levels) everywhere within {reach} pixels, and the flash is a"
+    ));
+    s.push(format!(
+        "# horizontal streak at least {DROPOUT_WIDTH} pixels wide. Moving picture is untouched."
+    ));
+    s.push("_vcg_prev = clip[0] + clip[:-1]");
+    s.push("_vcg_next = clip[1:] + clip[-1]");
+    s.push("_vcg_luma = [core.std.ShufflePlanes(c, 0, vs.GRAY) for c in (clip, _vcg_prev, _vcg_next)]");
+    s.push("_vcg_moved = core.std.Expr(_vcg_luma[1:], \"x y - abs\")");
+    s.push(format!("for _ in range({reach}):"));
+    s.push("    _vcg_moved = core.std.Maximum(_vcg_moved)");
+    // The last test is the frame's own: a dropout is a thin line, unlike both
+    // the row a little above it and the row a little below, the same way
+    // (one side only is the edge of something larger, like a camera flash,
+    // whose border it would otherwise erase). Without it, film frames a whole
+    // eighteenth of a second apart, which differ that much in places while
+    // agreeing with each other, had patches of real picture replaced by the
+    // darker picture either side — dark dashes all over the 8mm sample.
+    // The rows above and below as whole shifted copies: this VapourSynth's
+    // std.Expr has no relative pixel access. A point resize by a whole row
+    // count copies rows exactly and repeats the edge row at the border.
+    let v = DROPOUT_TALL / 2 + 1;
+    s.push(format!(
+        "_vcg_rows = [core.resize.Point(_vcg_luma[0], src_top=t) for t in (-{v}, {v})]"
+    ));
+    s.push(format!(
+        "_vcg_drop = core.std.Expr(_vcg_luma + [_vcg_moved] + _vcg_rows, \
+         \"x y - x z - * {sq} > a {still} < and x b - x c - * {sq} > and 65535 0 ?\")",
+        sq = (spike as u64) * (spike as u64),
+    ));
+    s.push(format!(
+        "# Keep only flashes that are streaks: under {DROPOUT_TALL} rows tall (a photographer's flash"
+    ));
+    s.push("# or a clipped white shape moving is tall, and is picture), then at least");
+    s.push(format!("# {DROPOUT_WIDTH} pixels wide"));
+    s.push("_vcg_tall = _vcg_drop");
+    s.push(format!("for _ in range({}):", DROPOUT_TALL / 2));
+    s.push("    _vcg_tall = core.std.Minimum(_vcg_tall, coordinates=[0, 1, 0, 0, 0, 0, 1, 0])");
+    s.push(format!("for _ in range({}):", DROPOUT_TALL / 2 + 1));
+    s.push("    _vcg_tall = core.std.Maximum(_vcg_tall, coordinates=[0, 1, 0, 0, 0, 0, 1, 0])");
+    s.push("_vcg_drop = core.std.Expr([_vcg_drop, _vcg_tall], \"y 0 > 0 x ?\")");
+    s.push(format!("for _ in range({half}):"));
+    s.push("    _vcg_drop = core.std.Minimum(_vcg_drop, coordinates=[0, 0, 0, 1, 1, 0, 0, 0])");
+    s.push(format!("for _ in range({half}):"));
+    s.push("    _vcg_drop = core.std.Maximum(_vcg_drop, coordinates=[0, 0, 0, 1, 1, 0, 0, 0])");
+    s.push("_vcg_drop = core.std.Maximum(_vcg_drop)");
+    s.push("_vcg_mend = core.std.Expr([_vcg_prev, _vcg_next], \"x y + 2 /\")");
+    s.push("clip = core.std.MaskedMerge(clip, _vcg_mend, _vcg_drop, first_plane=True)");
+    s.gap();
 }
 
 fn color_correction(s: &mut Script, config: &Config) {
