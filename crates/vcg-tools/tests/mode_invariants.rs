@@ -925,6 +925,7 @@ fn home_movie_report() -> Report {
         windows: 3,
         film_windows: 3,
         other_windows: 0,
+        telecine_windows: 0,
         fps: 18.5,
         rate: Some(FilmRate::Fps18),
     });
@@ -1013,6 +1014,7 @@ fn a_rhythm_at_a_telecine_rate_leaves_the_pulldown_reading_in_charge() {
         windows: 5,
         film_windows: 0,
         other_windows: 4,
+        telecine_windows: 0,
         fps: 0.0,
         rate: None,
     });
@@ -1094,4 +1096,37 @@ fn a_dvd_is_known_as_one_after_apply() {
     assert_eq!(config.capture_method, CaptureMethod::Sd);
     apply_report(&mut config, &awful_tape(), Mode::JustDeinterlace);
     assert!(!config.source.from_disc, "an analog capture opened after a DVD kept the DVD flag");
+}
+
+/// The Nutcracker sample: an analog capture of a telecined clip that opens
+/// nearly still. idet read 11% repeated fields, under its bar, and the clip
+/// was bobbed as video; its rhythm was 3:2 throughout. The rhythm now
+/// decides it, in every mode, because the scan type is structural.
+#[test]
+fn a_32_rhythm_is_inverse_telecined_when_idet_falls_short() {
+    use vcg_core::analysis::cadence::Cadence;
+    let mut report = video_report();
+    report.cadence = Some(Cadence {
+        windows: 1,
+        film_windows: 0,
+        other_windows: 1,
+        telecine_windows: 1,
+        fps: 0.0,
+        rate: None,
+    });
+    assert!(report.telecine.as_ref().is_some_and(|t| t.pattern.is_none()));
+    for mode in Mode::ALL {
+        let mut config = Config::default();
+        apply_report(&mut config, &report, mode);
+        assert!(config.ivtc_mode, "{mode:?} bobbed a 3:2 rhythm as video");
+        assert!(!config.home_movie);
+    }
+
+    // A progressive source stays progressive, whatever the rhythm.
+    if let Some(t) = report.telecine.as_mut() {
+        t.progressive_source = true;
+    }
+    let mut config = Config::default();
+    apply_report(&mut config, &report, Mode::JustDeinterlace);
+    assert!(!config.ivtc_mode);
 }

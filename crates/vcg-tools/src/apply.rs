@@ -45,8 +45,13 @@ pub fn detected_scan(report: &Report) -> Option<DetectedScan> {
         return Some(DetectedScan { scan: ScanType::HomeMovie, rate: Some(rate) });
     }
     let t = report.telecine.as_ref()?;
+    // idet's repeated fields first; the cadence's 3:2 rhythm when they fall
+    // short. An analog capture of a telecined clip that opens nearly still
+    // gave idet 11% repeated fields against its 18% bar and was bobbed as
+    // video, while its rhythm was 3:2 in every second of it.
+    let cadence_says_telecine = report.cadence.as_ref().is_some_and(|c| c.is_telecine());
     Some(DetectedScan {
-        scan: if !t.progressive_source && t.pattern.is_some() {
+        scan: if !t.progressive_source && (t.pattern.is_some() || cadence_says_telecine) {
             ScanType::Telecine
         } else {
             ScanType::Video

@@ -2639,6 +2639,8 @@ fn findings_text(report: &Report) -> String {
             "scan: progressive already".to_string()
         } else if t.pattern.is_some() {
             "scan: film transfer, pulldown found".to_string()
+        } else if report.cadence.as_ref().is_some_and(|c| c.is_telecine()) {
+            "scan: film transfer, 3:2 rhythm found".to_string()
         } else {
             format!(
                 "scan: interlaced, {} TFF / {} BFF frames measured",

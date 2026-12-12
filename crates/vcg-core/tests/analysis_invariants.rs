@@ -873,6 +873,23 @@ fn a_32_telecine_has_a_coherent_rhythm_at_24_fps_and_is_not_a_home_movie() {
     assert_eq!(v.rate, None, "{v:?}");
     assert_eq!(v.other_windows, 3);
     assert_eq!(v.film_windows, 0);
+    // But it is a telecine, and the rhythm says so when idet cannot.
+    assert_eq!(v.telecine_windows, 3);
+    assert!(v.is_telecine(), "{v:?}");
+    // On a PAL tape a 2.5-field rhythm is 20 fps, not a telecine.
+    let pal = cadence::verdict(&[w, w, w], 50.0);
+    assert_eq!(pal.telecine_windows, 0, "{pal:?}");
+    assert!(!pal.is_telecine());
+}
+
+/// One 3:2 window in five is a scene, not a tape.
+#[test]
+fn a_telecine_rhythm_needs_a_majority_of_windows() {
+    let tc = cadence_window("cadence_telecine_32.txt");
+    let none = cadence::CadenceWindow { fields: 200, changes: 0, coherence: 0.0, period: 0.0 };
+    assert!(!cadence::verdict(&[tc, none, none, none, none], 59.94).is_telecine());
+    assert!(cadence::verdict(&[tc, tc, tc, none, none], 59.94).is_telecine());
+    assert!(cadence::verdict(&[tc], 59.94).is_telecine(), "one window of one");
 }
 
 #[test]

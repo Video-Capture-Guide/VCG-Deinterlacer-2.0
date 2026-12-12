@@ -347,6 +347,10 @@ fn interlacing(report: &Report, config: &Config) -> Finding {
                 " · projector rhythm at {:.1} fps in {} of {} window(s)",
                 c.fps, c.film_windows, c.windows
             ),
+            Some(c) if c.is_telecine() => format!(
+                " · a 3:2 telecine rhythm in {} of {} window(s)",
+                c.telecine_windows, c.windows
+            ),
             Some(c) if c.other_windows > 0 => format!(
                 " · a steady film rhythm, not a projector's, in {} window(s)",
                 c.other_windows

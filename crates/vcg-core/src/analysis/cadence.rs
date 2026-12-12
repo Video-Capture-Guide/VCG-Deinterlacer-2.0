@@ -164,6 +164,14 @@ pub struct Cadence {
     /// so that the details can say what was seen, but never acted on here:
     /// those are `idet`'s to judge.
     pub other_windows: u32,
+    /// Of `other_windows`, those whose rhythm is 3:2 pulldown: on an NTSC
+    /// tape, 2.5 fields per frame, 23.976 fps. Interlaced video changes on
+    /// every field and has no rhythm at all, so a window keeping this one is
+    /// telecined film. `idet` usually says so first; this is what decides it
+    /// when idet cannot, as on an analog capture of a telecined clip whose
+    /// first second is nearly still (the Nutcracker sample: 11% repeated
+    /// fields against idet's 18% bar, and an unmistakable 3:2 rhythm).
+    pub telecine_windows: u32,
     /// Frames per second measured, as the median over the film windows.
     pub fps: f64,
     /// The projector speed found, if the windows agree on one.
@@ -173,6 +181,15 @@ pub struct Cadence {
 impl Cadence {
     pub fn detected(&self) -> bool {
         self.rate.is_some()
+    }
+
+    /// Whether the windows read as 3:2 telecine, by the same majority rule
+    /// as a home movie: at least half of them, and more than one unless
+    /// there was only one to read.
+    pub fn is_telecine(&self) -> bool {
+        self.telecine_windows > 0
+            && self.telecine_windows * 2 >= self.windows
+            && (self.telecine_windows >= 2 || self.windows == 1)
     }
 }
 
@@ -189,9 +206,12 @@ pub fn verdict(windows: &[CadenceWindow], field_rate: f64) -> Cadence {
         windows: windows.len() as u32,
         film_windows: 0,
         other_windows: 0,
+        telecine_windows: 0,
         fps: 0.0,
         rate: None,
     };
+    // NTSC only: on PAL a 24 fps rhythm is not how film reaches tape.
+    let ntsc = field_rate > 55.0;
 
     let mut fps: Vec<f64> = Vec::new();
     let mut votes = [0u32; 2];
@@ -205,6 +225,10 @@ pub fn verdict(windows: &[CadenceWindow], field_rate: f64) -> Cadence {
             Some(FilmRate::Fps18) => {
                 votes[1] += 1;
                 fps.push(f);
+            }
+            Some(FilmRate::Fps24) if ntsc => {
+                out.other_windows += 1;
+                out.telecine_windows += 1;
             }
             _ => out.other_windows += 1,
         }

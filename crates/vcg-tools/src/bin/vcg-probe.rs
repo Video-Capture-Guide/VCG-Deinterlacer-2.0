@@ -326,6 +326,12 @@ fn print_report(r: &Report, elapsed: std::time::Duration) {
                     "projector rhythm at {:.1} fps in only {} of {} windows — not acted on",
                     c.fps, c.film_windows, c.windows
                 ),
+                None if c.is_telecine() => format!(
+                    "3:2 telecine rhythm in {} of {} window{} -> IVTC to 23.976 fps",
+                    c.telecine_windows,
+                    c.windows,
+                    if c.windows == 1 { "" } else { "s" },
+                ),
                 None if c.other_windows > 0 => format!(
                     "a steady film rhythm at a telecine or video rate in {} of {} window{}",
                     c.other_windows,
