@@ -439,6 +439,14 @@ pub struct SourceClassification {
     pub pix_fmt: String,
     /// A 1440x1080 HD source with non-square pixels, needing a scale to 1920.
     pub par_needed: bool,
+    /// MPEG-2 standard definition from a DVD (the probe's `Dvd`).
+    ///
+    /// `capture_method` cannot say so, because the pipeline treats a DVD as
+    /// SD for crop and chroma. Two things need to know anyway: the loader,
+    /// because a program stream's timestamps cannot be trusted to rebuild a
+    /// timeline from, and `is_analog_tape`, because a DVD is not a tape
+    /// capture however it is cropped.
+    pub from_disc: bool,
 }
 
 impl Default for SourceClassification {
@@ -448,6 +456,7 @@ impl Default for SourceClassification {
             needs_pixfmt_conversion: false,
             pix_fmt: String::new(),
             par_needed: false,
+            from_disc: false,
         }
     }
 }

@@ -555,17 +555,43 @@ fn source_loading(s: &mut Script, config: &Config, deps: &DepsPaths) {
     s.push("    try:");
     s.push("        c = fn()");
     s.push("        c.get_frame(0)");
+    // A loader can open the file, decode frame 0 and still be wrong about
+    // everything after it. lsmas rebuilding a DVD program stream's timeline
+    // from its timestamps returned one frame of a 75-second clip, which
+    // passed the frame-0 test, and every export of the disc stopped after a
+    // frame. No real source is a single frame, so that is a failure and the
+    // next loader gets its turn.
+    s.push("        if c.num_frames < 2:");
+    s.push("            raise ValueError(\"opened as %d frame(s)\" % c.num_frames)");
     s.push("        return c");
     s.push("    except Exception as e:");
     s.push("        _vcg_src_errors.append(\"  %s: %s\" % (name, e))");
     s.push("        return None");
     s.gap();
 
-    let lsmas = format!(
-        "_try_src(\"lsmas\", lambda: core.lsmas.LWLibavSource(r\"{path}\", stream_index=0, {cache}, fpsnum={fpsnum}, fpsden={fpsden}))"
-    );
+    // Forcing the rate makes lsmas rebuild the timeline from timestamps,
+    // which is what keeps a capture with dropped frames in sync with its
+    // audio. A DVD has no dropped frames — it was encoded at a constant rate
+    // — and its program-stream timestamps restart and jump, so it is opened
+    // at its own rate and the rate is only declared.
+    let lsmas = if config.source.from_disc {
+        format!(
+            "_try_src(\"lsmas\", lambda: core.std.AssumeFPS(core.lsmas.LWLibavSource(r\"{path}\", stream_index=0, {cache}), fpsnum={fpsnum}, fpsden={fpsden}))"
+        )
+    } else {
+        format!(
+            "_try_src(\"lsmas\", lambda: core.lsmas.LWLibavSource(r\"{path}\", stream_index=0, {cache}, fpsnum={fpsnum}, fpsden={fpsden}))"
+        )
+    };
+    // ffms2's own default writes `<source>.ffindex` beside the footage — into
+    // the user's capture folder, which may be read-only. It keeps its index
+    // beside the preview's when there is one, and in memory otherwise.
+    let ffms2_cache = match &deps.index_cache {
+        Some(file) => format!("cache=True, cachefile=r\"{}.ffindex\"", fwd(file)),
+        None => "cache=False".to_string(),
+    };
     let ffms2 = format!(
-        "_try_src(\"ffms2\", lambda: core.std.AssumeFPS(core.ffms2.Source(r\"{path}\"), fpsnum={fpsnum}, fpsden={fpsden}))"
+        "_try_src(\"ffms2\", lambda: core.std.AssumeFPS(core.ffms2.Source(r\"{path}\", {ffms2_cache}), fpsnum={fpsnum}, fpsden={fpsden}))"
     );
     let bs = format!(
         "_try_src(\"bestsource\", lambda: core.std.AssumeFPS(core.bs.VideoSource(r\"{path}\"), fpsnum={fpsnum}, fpsden={fpsden}))"

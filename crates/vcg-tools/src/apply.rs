@@ -113,6 +113,8 @@ fn apply_structural(config: &mut Config, report: &Report) {
             needs_pixfmt_conversion: c.needs_pixfmt_conversion,
             pix_fmt: c.pix_fmt.clone(),
             par_needed: c.par_needed,
+            // Set from the PAR finding below, which is what knows.
+            from_disc: false,
         };
 
         // The container's declaration is used when it makes one. Most analog
@@ -146,6 +148,7 @@ fn apply_structural(config: &mut Config, report: &Report) {
                 // an SD source with SD crop defaults.
                 DetectedCaptureMethod::Sd | DetectedCaptureMethod::Dvd => CaptureMethod::Sd,
             };
+            config.source.from_disc = method == DetectedCaptureMethod::Dvd;
         }
     }
 

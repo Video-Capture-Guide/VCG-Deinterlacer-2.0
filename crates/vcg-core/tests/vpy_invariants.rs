@@ -1673,6 +1673,52 @@ fn previews_keep_the_source_index_and_exports_do_not() {
     );
 }
 
+/// ffms2 left `<source>.ffindex` beside the footage on every HD export,
+/// because its default is to cache there. It caches beside the preview's
+/// index when there is one, and nowhere otherwise.
+#[test]
+fn ffms2_never_writes_its_index_beside_the_source() {
+    use vcg_core::vpy::{generate_stage_preview_vpy, PreviewStage};
+    for config in [Config::default(), Config { source: hd(SourceClass::Avchd, true), ..Config::default() }] {
+        let export = script(&config);
+        assert!(export.contains("ffms2.Source(r\""), "{export}");
+        assert!(export.contains("\", cache=False)"), "{export}");
+
+        let cached = deps().with_index_cache("C:/temp/vcg-preview/index/abc.lwi");
+        let preview = generate_stage_preview_vpy(&config, &cached, PreviewStage::Levels, true);
+        assert!(
+            preview.contains("cache=True, cachefile=r\"C:/temp/vcg-preview/index/abc.lwi.ffindex\")"),
+            "{preview}"
+        );
+    }
+}
+
+/// The DVD sample opened through lsmas as a single frame: forcing the rate
+/// rebuilt the timeline from program-stream timestamps that restart. A disc
+/// is opened at its own rate, and any loader that comes back with fewer than
+/// two frames is treated as having failed, so the next one is tried.
+#[test]
+fn a_dvd_is_opened_at_its_own_rate_and_a_one_frame_open_is_a_failure() {
+    let tape = script(&Config::default());
+    assert!(tape.contains("LWLibavSource(r\""), "{tape}");
+    assert!(tape.contains("cache=0, fpsnum=30000, fpsden=1001))"), "a capture keeps the forced rate\n{tape}");
+
+    let disc = script(&Config {
+        source: SourceClassification { from_disc: true, ..SourceClassification::default() },
+        ..Config::default()
+    });
+    assert!(
+        disc.contains("core.std.AssumeFPS(core.lsmas.LWLibavSource(r\""),
+        "{disc}"
+    );
+    assert!(disc.contains("stream_index=0, cache=0), fpsnum=30000, fpsden=1001)"), "{disc}");
+
+    for s in [&tape, &disc] {
+        let guard = pos(s, "if c.num_frames < 2:");
+        assert!(guard > pos(s, "c.get_frame(0)") && guard < pos(s, "        return c"), "{s}");
+    }
+}
+
 /// A settings preview carries every chosen filter, in export order; the
 /// page's own one is the only thing `apply` changes. It used to apply the
 /// one filter to an untouched frame, so the Halos page judged the dehalo
