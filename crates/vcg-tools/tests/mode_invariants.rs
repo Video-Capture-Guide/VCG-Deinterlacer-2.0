@@ -1055,3 +1055,43 @@ fn clearing_enhancements_leaves_the_scan_type_alone() {
     assert_eq!(config.scan_type(), ScanType::HomeMovie);
     assert_eq!(config.home_movie_rate, FilmRate::Fps16);
 }
+
+/// HD camcorder footage is BT.709. Nothing set the matrix, so every HD export
+/// was tagged BT.601; the class decides it now, in every mode, and an SD file
+/// opened after an HD one goes back to 601.
+#[test]
+fn hd_sources_are_bt709_and_sd_sources_bt601_in_every_mode() {
+    use vcg_core::colorspace::{output_cs_tag, CsTag};
+    use vcg_core::config::ColorMatrix;
+    let mut hd = awful_tape();
+    if let Some(c) = hd.classification.as_mut() {
+        c.source_class = SourceClass::Avchd;
+        c.width = 1440;
+        c.height = 1080;
+    }
+    for mode in Mode::ALL {
+        let mut config = Config::default();
+        apply_report(&mut config, &hd, mode);
+        assert_eq!(config.color_matrix, ColorMatrix::Bt709, "{mode:?}");
+        assert_eq!(output_cs_tag(&config), CsTag::Bt709, "{mode:?}");
+
+        apply_report(&mut config, &awful_tape(), mode);
+        assert_eq!(config.color_matrix, ColorMatrix::Bt601, "{mode:?} kept 709 for SD");
+        assert_eq!(output_cs_tag(&config), CsTag::Smpte170m, "{mode:?}");
+    }
+}
+
+/// The probe's DVD finding is kept, and only a DVD has it.
+#[test]
+fn a_dvd_is_known_as_one_after_apply() {
+    let mut dvd = awful_tape();
+    if let Some(p) = dvd.par.as_mut() {
+        p.capture_method = Some(DetectedCaptureMethod::Dvd);
+    }
+    let mut config = Config::default();
+    apply_report(&mut config, &dvd, Mode::JustDeinterlace);
+    assert!(config.source.from_disc);
+    assert_eq!(config.capture_method, CaptureMethod::Sd);
+    apply_report(&mut config, &awful_tape(), Mode::JustDeinterlace);
+    assert!(!config.source.from_disc, "an analog capture opened after a DVD kept the DVD flag");
+}

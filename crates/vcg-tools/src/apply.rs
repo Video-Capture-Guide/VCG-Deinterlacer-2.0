@@ -17,7 +17,7 @@ use vcg_core::analysis::edges::{self as edges, Detection};
 use vcg_core::analysis::probe::{DetectedCaptureMethod, DetectedFieldOrder};
 use vcg_core::analysis::Recommendation;
 use vcg_core::config::{
-    CaptureMethod, ColorCorrection, Config, CropPreset, DehaloMode, FieldOrder, FilmRate,
+    CaptureMethod, ColorCorrection, ColorMatrix, Config, CropPreset, DehaloMode, FieldOrder, FilmRate,
     Mode, NoiseLevel, ScanType, SourceClassification,
 };
 
@@ -115,6 +115,18 @@ fn apply_structural(config: &mut Config, report: &Report) {
             par_needed: c.par_needed,
             // Set from the PAR finding below, which is what knows.
             from_disc: false,
+        };
+
+        // HD camcorder footage is BT.709 and SD is BT.601, and nothing else
+        // ever set the matrix: it stayed at the 601 default, so every HD
+        // export was tagged 601 and players that trust the tag shifted its
+        // colours. The sample AVCHD clip declares nothing in the stream, so
+        // the class has to decide. Both ways, so loading an SD file after an
+        // HD one does not keep 709.
+        config.color_matrix = if config.is_hd_source() {
+            ColorMatrix::Bt709
+        } else {
+            ColorMatrix::Bt601
         };
 
         // The container's declaration is used when it makes one. Most analog
