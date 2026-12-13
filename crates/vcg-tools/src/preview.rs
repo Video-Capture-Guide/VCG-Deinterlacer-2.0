@@ -578,7 +578,11 @@ pub fn frame_at(
         // The matrix must be stated for the same reason as the comparison:
         // analog captures are almost never tagged.
         "-vf".into(),
-        format!("scale={w}:{h}:in_color_matrix={}", in_matrix(config)),
+        format!(
+            "{}scale={w}:{h}:in_color_matrix={}",
+            quick_deinterlace(config),
+            in_matrix(config)
+        ),
         "-pix_fmt".into(),
         "rgb24".into(),
         "-f".into(),
@@ -599,6 +603,22 @@ pub fn frame_at(
         height: h,
         rgb: data[..expected].to_vec(),
     })
+}
+
+/// A fast deinterlace for the Crop and Trim pictures, as a filter prefix.
+///
+/// Those pages showed the frame woven, and on anything moving the comb
+/// read as a fault in the video — the reader had just been told it would be
+/// deinterlaced. bwdif keeps every row where it was, so the crop guides
+/// still land on source pixels, and it costs a few milliseconds where QTGMC
+/// would cost seconds. The finished look is the Settings pages' job.
+fn quick_deinterlace(config: &Config) -> String {
+    use vcg_core::config::FieldOrder;
+    match config.field_order {
+        FieldOrder::Progressive => String::new(),
+        FieldOrder::Tff => "bwdif=mode=send_frame:parity=tff,".into(),
+        FieldOrder::Bff => "bwdif=mode=send_frame:parity=bff,".into(),
+    }
 }
 
 /// Grab one frame and run it through an extra filter chain, for the setting

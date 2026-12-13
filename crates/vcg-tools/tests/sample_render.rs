@@ -153,3 +153,34 @@ fn a_settings_preview_shows_the_moment_asked_for_and_the_crop() {
         "the cropped preview's left edge is not the picture 40 columns in"
     );
 }
+
+/// The Crop and Trim pictures of an interlaced tape are deinterlaced.
+///
+/// They were grabbed woven, and the comb on anything moving read as a fault
+/// in the video on the page right after the one that said it would be fixed.
+#[test]
+fn the_crop_page_picture_is_deinterlaced() {
+    use vcg_core::config::FieldOrder;
+    use vcg_tools::preview::{comb_score, frame_at};
+
+    let Some((file, tools, _)) = sample("DV25_NTSC.avi") else { return };
+    let report = probe_file(&tools, &file, Options::default(), None);
+    let info = report.info.expect("video info");
+    let mut config = Config { input_path: file.display().to_string(), ..Config::default() };
+    apply_report(&mut config, &report, Mode::EnhanceManually);
+    assert_ne!(config.field_order, FieldOrder::Progressive);
+    let (w, h) = (info.width as usize, info.height as usize);
+    let at = info.duration * 0.45;
+
+    let comb = |config: &Config| {
+        let img = frame_at(&tools, config, &file, &info, at, w).expect("frame");
+        assert_eq!((img.width, img.height), (w, h), "the crop guides need native pixels");
+        let luma: Vec<u8> = img.rgb.chunks(3)
+            .map(|p| (0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64) as u8)
+            .collect();
+        comb_score(&luma, w, h)
+    };
+    let woven = comb(&Config { field_order: FieldOrder::Progressive, ..config.clone() });
+    let shown = comb(&config);
+    assert!(shown * 3.0 < woven, "comb {shown:.4} on the page against {woven:.4} woven");
+}
