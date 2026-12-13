@@ -2345,8 +2345,8 @@ mod tests {
         assert!(offered(Step::Noise, &tape, HEAVY));
         assert!(!offered(Step::Noise, &dv, HEAVY));
         assert!(offered(Step::Noise, &dv, 1));
-        for i in 1..HALOS.options.len() {
-            assert!(!offered(Step::Halos, &tape, i), "{}", HALOS.options[i].label);
+        for (i, option) in HALOS.options.iter().enumerate().skip(1) {
+            assert!(!offered(Step::Halos, &tape, i), "{}", option.label);
             assert!(offered(Step::Halos, &dv, i));
         }
         assert!(offered(Step::Halos, &tape, 0), "leaving edges alone is always there");
