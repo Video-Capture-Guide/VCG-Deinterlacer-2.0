@@ -2336,8 +2336,10 @@ mod tests {
     fn tape_and_digital_sources_are_offered_different_options() {
         let tape = Config::default();
         assert!(tape.is_analog_tape(), "an unanalysed SD capture is tape");
-        let mut dv = Config::default();
-        dv.capture_method = vcg_core::config::CaptureMethod::Dv;
+        let dv = Config {
+            capture_method: vcg_core::config::CaptureMethod::Dv,
+            ..Config::default()
+        };
         assert!(!dv.is_analog_tape());
 
         assert!(offered(Step::Noise, &tape, HEAVY));

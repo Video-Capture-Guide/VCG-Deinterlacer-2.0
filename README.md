@@ -76,6 +76,7 @@ beside each verdict:
 - **Colour** — a consistent cast in U or V, and overall saturation.
 - **Noise** — how much, and therefore how much denoising (if any) to suggest.
 - **Edge halos** — oversharpening baked in by the deck or the capture chain.
+  Reported on analog tape too, but only removed on DV, DVD and HD; see below.
 - **Chroma bleeding** — colour smeared horizontally past its edges.
 - **Audio** — how many real channels there are, so a mono recording captured as
   dual-mono, or one with a dead channel, is not silently carried through.
@@ -114,6 +115,10 @@ edge of a tape capture, and each gets its own test:
 The result is a recommendation, shown with its numbers, on a page where you can
 nudge each edge and watch the preview. Presets and a manual crop are still
 there if you would rather set it yourself.
+
+Blanking and head-switching are always small. A dark band wider than 5% of
+the frame is the programme's own letterbox or windowbox, often with subtitles
+in it, and is left alone.
 
 DV defaults to no crop, because DV uses all 720 samples as active picture.
 
@@ -241,6 +246,10 @@ preview:
 **Colour bleeding** · **Upscale** · **Audio** · **Watermark** · **Dithering** ·
 **Film grain**
 
+Every before/after preview is the finished video at the moment you choose,
+cropped as you chose, with all your other filters applied: Before leaves out
+only that page's setting.
+
 Trim cuts the leader and the tail off a capture. Drag the two ends of the bar
 to get close, then step the playhead with the left and right arrow keys — one
 frame a press, one second with Shift held — and set the start or the end
@@ -259,14 +268,36 @@ Those are independent facts, and the softness is a reason to filter chroma
 harder rather than leave it alone: there is little detail there to lose. The
 chroma pass skips temporal matching, which is what smears colour.
 
+**Analog tape is treated as its own kind of source.** A VHS, Video8 or Hi8
+capture through a capture card is noisier than DV, DVD or HD, and gets
+different choices:
+
+- **Heavy denoising is offered on analog tape only.** On DV, DVD and HD it
+  removed no more noise than Moderate and cost more of the picture; on Video8
+  it took out about a third of the noise against a quarter for Moderate.
+- **Light noise is suggested sooner on tape**, at a lower measured noise level,
+  because a moderate pass there removes about 30% of the noise for 1-3% of the
+  detail.
+- **Halo removal is not offered on analog tape.** Tape halos are narrow bright
+  rims hard against the edge, exactly the pixels a dehaloer has to protect to
+  keep the edge itself. Measured on a Video8 tape, no setting removed more than
+  a few percent of them, and the one filter that did more softened the picture
+  and left a dark outline in place of the bright one. The Check video page
+  still reports the outlines, and says why they are left alone.
+
+Dropout removal mends only real tape dropouts: a short, wide streak that
+flashes against both the frames either side, in a part of the picture that is
+not moving. Moving edges are left alone, so a pan or a parade does not pick
+up double outlines.
+
 ## Output formats
 
 Figures measured on two SD captures at 640x480 double-rate.
 
 | | Codec | Bit rate | Per hour | Use it for |
 |---|---|---|---|---|
-| **Best for editing** | ProRes 422 HQ, 10-bit 4:2:2, in .mov | 103-110 Mbps | about 50 GB | An edit master. What editing software expects, and fast to scrub. Visually lossless, but a DCT codec. |
-| **Highest quality** | FFV1 version 3, 8-bit 4:2:2, in .mkv | 71-83 Mbps | about 35 GB | Keeping. Mathematically lossless, and the archival community's choice. Smaller than the ProRes, which surprises people. |
+| **Best for editing** | ProRes 422 HQ, 10-bit 4:2:2, in .mov | 103-110 Mbps | about 50 GB | An edit master. What editing software expects, and fast to scrub. Visually lossless, but a DCT codec. LT and 422 are smaller choices; see below. |
+| **Highest quality** | FFV1 version 3, 8-bit 4:2:2, in .mkv | 71-83 Mbps | about 35 GB | Keeping. Mathematically lossless, and the archival community's choice. Smaller than ProRes HQ, which surprises people. |
 | **Best for sharing** | H.264 High, 8-bit 4:2:0, in .mp4, x264 at CRF 18 | 2.7-3.3 Mbps | about 1.5 GB | Sending to someone. Plays anywhere; gives up the most. |
 
 **All three formats are dithered on the way out.** The pipeline processes at
@@ -276,6 +307,10 @@ bits for ProRes, 8 for FFV1 and H.264 — and error diffusion spreads the
 rounding error so that a smooth gradient does not come out as visible bands.
 The 8-bit formats discard more and need it most, but it applies to ProRes as
 well. Ordered dithering, or none at all, are options on the Dithering page.
+
+ProRes comes in three sizes, chosen on the Export page: **HQ** (about 50 GB
+an hour), **422**, and **LT** (about 23 GB an hour). Measured on Hi8 captures,
+LT stays at 44-46 dB against the source, which is plenty for a family archive.
 
 Sound is carried through as uncompressed 16-bit PCM in the two master formats,
 and re-encoded to AAC only for H.264.
@@ -287,7 +322,8 @@ sound becomes silence at the end. The reverse would quietly discard frames to
 match — on one 58.66-second capture here, the last ten.
 
 Colour is tagged rather than converted — BT.601 primaries, `smpte170m` for NTSC
-or `bt470bg` for PAL. The one exception is upscaling to HD: an HD-sized frame is
+or `bt470bg` for PAL. An HD camcorder file (AVCHD, HDV) is BT.709 already and
+is tagged so. The one conversion is upscaling SD to HD: an HD-sized frame is
 read as BT.709 by players, so in that case the pixels really are converted, and
 the tags follow them.
 

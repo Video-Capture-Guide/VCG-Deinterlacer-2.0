@@ -1,3 +1,61 @@
+## New in 2.0.10
+
+**Choose the size of a ProRes export.** ProRes was always HQ, about 50 GB an
+hour. The Export page now offers LT (about 23 GB an hour), 422 and HQ.
+Measured on Hi8 captures, LT stays at 44-46 dB against the source and is
+plenty for a family archive.
+
+**Analog tape is treated as its own kind of source.** VHS, Video8 and Hi8
+captures get choices of their own; DV, DVD and HD keep theirs.
+
+- Heavy denoising is offered on analog tape only. Elsewhere it removed no
+  more noise than Moderate and cost more of the picture, so it is left off
+  the Noise page there (a Heavy in an older settings file becomes Moderate).
+- Noise on tape is flagged sooner, so tapes that were called clean but
+  visibly were not now get a moderate clean-up.
+- Halo removal is no longer offered on analog tape. Measured more closely,
+  tape halos sit hard against the edge, where a dehaloer cannot reach them
+  without softening the edge itself; no setting removed more than a few
+  percent. The Check video page still reports them and says why they are
+  left alone. This replaces the 2.0.9 note about Video8.
+
+**Previews now show the moment and the crop you chose.** On double-rate
+video, the Settings pages showed a moment at half the time you picked (a
+different scene from the Check page), and none of them applied your crop.
+Both are fixed. The Crop and Trim pictures are now deinterlaced too, so
+moving things no longer show comb lines there.
+
+**Dropout removal no longer touches moving picture.** It blended every moving
+edge with the frames either side, giving double outlines on anything moving
+and softening tapes that had no dropouts at all. It now mends only short,
+wide streaks that flash against both neighbouring frames where nothing is
+moving.
+
+**Film transfers that open nearly still are recognised.** A telecined tape
+whose repeated fields fell short of the detection bar was deinterlaced as
+video even when its 3:2 rhythm had been found. The rhythm now counts, and
+such tapes are inverse-telecined.
+
+**Colour and levels.**
+
+- Auto colour now takes away half of a measured colour cast rather than all
+  of it, so warm indoor light stays warm instead of turning skin grey-blue.
+- Levels: Stretch no longer pulls highlights down that were already bright,
+  and the clamp to legal range now runs last, after resizing, upscaling and
+  grain.
+- HD camcorder exports (AVCHD, HDV) are tagged BT.709. They were tagged
+  BT.601.
+
+**Fixes.**
+
+- DVD files exported a single frame and stopped. They now open with all
+  their frames.
+- AVCHD and HDV exports no longer leave an index file beside the source.
+- Trims on 1080i footage were cut at twice the time picked. They are now cut
+  where you set them, sound included.
+- Letterboxed and windowboxed tapes had their black bands (and the subtitles
+  in them) cropped off. Bands wider than 5% of the frame are now left alone.
+
 ## New in 2.0.9
 
 **Film dirt removal for 8 mm and Super 8 home movies.** A new Film dirt step

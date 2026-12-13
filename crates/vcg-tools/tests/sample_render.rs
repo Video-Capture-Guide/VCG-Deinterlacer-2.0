@@ -8,7 +8,7 @@
 //! with neither skips; a machine with the samples folder but not the file
 //! fails, so a rename cannot quietly turn these into no-ops.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -41,7 +41,7 @@ fn sample(name: &str) -> Option<(PathBuf, ToolPaths, DepsPaths)> {
 
 /// Probe, apply as Just Deinterlace, and ask vspipe how many frames the
 /// export script delivers, after making it render the first two.
-fn script_frames(file: &PathBuf, tools: &ToolPaths, deps: &DepsPaths, tag: &str) -> u64 {
+fn script_frames(file: &Path, tools: &ToolPaths, deps: &DepsPaths, tag: &str) -> u64 {
     let report = probe_file(tools, file, Options::default(), None);
     let mut config = Config { input_path: file.display().to_string(), ..Config::default() };
     apply_report(&mut config, &report, Mode::JustDeinterlace);
