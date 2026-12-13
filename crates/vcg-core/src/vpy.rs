@@ -2237,7 +2237,7 @@ pub fn generate_stage_preview_vpy(
     stage: PreviewStage,
     apply: bool,
 ) -> String {
-    stage_preview(config, deps, stage, apply, None)
+    stage_preview(config, deps, stage, apply, 0, false)
 }
 
 /// How much tape the film preview rebuilds, in interlaced frames either side
@@ -2265,7 +2265,8 @@ pub const FILM_PREVIEW_REACH: u64 = 24;
 /// moment asked for — as frame 0, since numbering by source frame means
 /// nothing once the film is rebuilt.
 ///
-/// For a source that is not a home movie this is the ordinary preview.
+/// For a source that is not a home movie this is the ordinary preview, of
+/// the output frame at the same moment as source frame `frame`.
 pub fn generate_film_stage_preview_vpy(
     config: &Config,
     deps: &DepsPaths,
@@ -2273,8 +2274,7 @@ pub fn generate_film_stage_preview_vpy(
     apply: bool,
     frame: u64,
 ) -> String {
-    let film = config.rebuilds_film().then_some(frame);
-    stage_preview(config, deps, stage, apply, film)
+    stage_preview(config, deps, stage, apply, frame, config.rebuilds_film())
 }
 
 fn stage_preview(
@@ -2282,7 +2282,8 @@ fn stage_preview(
     deps: &DepsPaths,
     stage: PreviewStage,
     apply: bool,
-    film_at: Option<u64>,
+    frame: u64,
+    film: bool,
 ) -> String {
     let mut s = Script::new();
 
@@ -2290,7 +2291,7 @@ fn stage_preview(
     plugin_loading(&mut s, config, deps);
     source_loading(&mut s, config, deps);
     normalize_pixel_format(&mut s, config);
-    if let Some(frame) = film_at {
+    if film {
         let reach = FILM_PREVIEW_REACH;
         s.push("# Preview: a short stretch of tape around the moment asked for, so the");
         s.push("# film can be rebuilt there the way the export rebuilds all of it");
@@ -2299,9 +2300,20 @@ fn stage_preview(
         s.push(format!("_vcg_b = min(len(clip), _vcg_at + {reach} + 1)"));
         s.push("clip = clip[_vcg_a:_vcg_b]");
         s.gap();
+    } else {
+        s.push("# Preview: the moment asked for, as a source frame number");
+        s.push(format!("_vcg_at = min({frame}, len(clip) - 1)"));
+        s.push("_vcg_n = len(clip)");
+        s.gap();
     }
     convert_to_yuv422(&mut s, config);
     lift_to_16bit(&mut s);
+
+    // The crop from the Crop page, the way the export does it: the sides
+    // now, the rows once the clip is progressive. Without it every Settings
+    // preview showed the blanking and head-switching the reader had just
+    // cropped away, squeezed into the cropped frame's shape.
+    let crop = crop(&mut s, config);
 
     // Always deinterlaced, whatever the stage.
     //
@@ -2323,7 +2335,7 @@ fn stage_preview(
     // asked for. The deinterlaced field is the same picture the restored
     // frame is built from, which is all a filter preview needs to show.
     snap_height(&mut s);
-    if film_at.is_some() {
+    if film {
         deinterlace(&mut s, config);
         // Two fields to a source frame, and `_vcg_factor` film frames to a
         // field: where the moment asked for landed in the rebuilt stretch.
@@ -2335,7 +2347,17 @@ fn stage_preview(
     } else {
         let bobbed = Config { home_movie: false, ..config.clone() };
         deinterlace(&mut s, &bobbed);
+        // Bobbing doubles the frame count and inverse telecine takes one in
+        // five away, so the source frame number is not the output's. Asking
+        // vspipe for it showed double-rate video at half the time — another
+        // scene from the one the Moment slider and the Check page show.
+        s.push("# The output frame at the same moment: bobbing doubles the count,");
+        s.push("# inverse telecine shortens it");
+        s.push("_vcg_want = min(_vcg_at * len(clip) // max(1, _vcg_n), len(clip) - 1)");
+        s.gap();
     }
+    s.extend(crop.deferred_vertical);
+    keep_aspect(&mut s, config, crop.overscan_sar);
 
     // Every filter that is switched on, in the order the export runs them —
     // the page's own one only when `apply` says so. The after half is then
@@ -2348,7 +2370,7 @@ fn stage_preview(
     // On film frames or not at all: among bobbed fields a speck is in three
     // or four frames running and would be kept as picture, so the preview
     // would show the filter doing nothing.
-    if film_at.is_some() && on(PreviewStage::FilmDirt) {
+    if film && on(PreviewStage::FilmDirt) {
         film_dirt(&mut s, config);
     }
     if on(PreviewStage::Noise) {
@@ -2383,13 +2405,11 @@ fn stage_preview(
     //
     // For the dither preview the depth reduction has already happened above,
     // and this conversion only changes the layout.
-    if film_at.is_some() {
-        // After the stage, not before: a filter that looks either side of
-        // the frame needs the frames either side to still be there.
-        s.push("# Preview: that one film frame, as frame 0");
-        s.push("clip = clip[_vcg_want]");
-        s.gap();
-    }
+    // After the stage, not before: a filter that looks either side of the
+    // frame needs the frames either side to still be there.
+    s.push("# Preview: that one frame, as frame 0");
+    s.push("clip = clip[_vcg_want]");
+    s.gap();
     s.push("# 8-bit YUV 4:4:4 for the y4m pipe");
     s.push("clip = core.resize.Spline36(clip, format=vs.YUV444P8)");
     s.gap();

@@ -1706,8 +1706,48 @@ fn the_film_preview_rebuilds_a_short_stretch_and_shows_one_film_frame() {
     // And a tape that is not a home movie gets the ordinary preview.
     let tape = Config { home_movie: false, ..config };
     let s = generate_film_stage_preview_vpy(&tape, &deps(), PreviewStage::Noise, true, 5000);
-    assert!(!s.contains("_vcg_want"), "{s}");
+    assert!(!s.contains("clip = clip[_vcg_a:_vcg_b]"), "{s}");
     assert!(!s.contains("srestore"), "{s}");
+}
+
+/// A Settings preview of a tape shows the moment asked for and the crop the
+/// reader chose.
+///
+/// It used to ask vspipe for the source frame number, which on a bobbed
+/// clip is half the time — another scene from the one on the Check page and
+/// under the Moment slider — and it left the crop out, so every page showed
+/// the blanking just cropped away, squeezed into the cropped frame's shape.
+#[test]
+fn a_tape_preview_shows_the_moment_asked_for_and_the_crop() {
+    use vcg_core::config::CropPreset;
+    use vcg_core::vpy::{generate_film_stage_preview_vpy, PreviewStage};
+    let config = Config {
+        double_rate: true,
+        crop_preset: Some(CropPreset::Manual),
+        crop_left: 16,
+        crop_right: 14,
+        crop_top: 4,
+        crop_bottom: 8,
+        ..Config::default()
+    };
+    let s = generate_film_stage_preview_vpy(&config, &deps(), PreviewStage::Levels, false, 900);
+
+    // The moment: the source frame, scaled by what the deinterlacer did to
+    // the count, picked after every filter so they keep their neighbours.
+    assert!(s.contains("_vcg_at = min(900, len(clip) - 1)"), "{s}");
+    assert!(pos(&s, "_vcg_n = len(clip)") < pos(&s, "haf.QTGMC"), "{s}");
+    assert!(pos(&s, "haf.QTGMC") < pos(&s, "_vcg_want = min(_vcg_at * len(clip) // max(1, _vcg_n)"));
+    assert!(pos(&s, "_vcg_want =") < pos(&s, "clip = clip[_vcg_want]"));
+    assert!(pos(&s, "clip = clip[_vcg_want]") < pos(&s, "format=vs.YUV444P8"));
+
+    // The crop: sides before the deinterlacer, rows after, as the export.
+    assert!(pos(&s, "_vcg_l, _vcg_r = 16, 14") < pos(&s, "haf.QTGMC"), "{s}");
+    assert!(pos(&s, "haf.QTGMC") < pos(&s, "_vcg_t, _vcg_b = 4, 8"), "{s}");
+
+    // No crop chosen, none applied.
+    let none = Config { crop_preset: Some(CropPreset::None), ..config };
+    let s = generate_film_stage_preview_vpy(&none, &deps(), PreviewStage::Levels, false, 900);
+    assert!(!s.contains("core.std.Crop(clip, left=_vcg_l"), "{s}");
 }
 
 /// A preview keeps the source index where it was told to, so the next one

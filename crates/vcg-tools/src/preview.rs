@@ -24,7 +24,7 @@ use std::time::Duration;
 use vcg_core::analysis::probe::VideoInfo;
 use vcg_core::config::{Config, VideoFormat};
 use vcg_core::vpy::{
-    generate_film_stage_preview_vpy, generate_preview_vpy, generate_stage_preview_vpy, DepsPaths,
+    generate_film_stage_preview_vpy, generate_preview_vpy, DepsPaths,
     PreviewStage,
 };
 
@@ -846,19 +846,12 @@ pub fn stage_frame(request: StageRequest<'_>) -> Result<Image, String> {
     // the untouched half is one image shared by every page, and that only
     // stays true if every page asks for the same kind of frame.
     //
-    // The film script puts out the one frame it was asked about as frame 0.
-    let film = config.rebuilds_film();
-    let (script, frame) = if film {
-        (
-            generate_film_stage_preview_vpy(&config, deps, stage, apply, source_frame),
-            0,
-        )
-    } else {
-        (
-            generate_stage_preview_vpy(&config, deps, stage, apply),
-            source_frame,
-        )
-    };
+    // Every stage script puts out the one frame it was asked about as frame
+    // 0. A film's frames are renumbered by the rebuild, and a bobbed or
+    // inverse-telecined video's by the deinterlacer, so asking vspipe for
+    // the source frame number shows another moment.
+    let script = generate_film_stage_preview_vpy(&config, deps, stage, apply, source_frame);
+    let frame = 0;
     let dir = std::env::temp_dir().join("vcg-preview");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let script_path = dir.join(format!(

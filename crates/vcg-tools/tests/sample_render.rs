@@ -92,3 +92,64 @@ fn an_hd_export_leaves_nothing_beside_the_source() {
     let after = std::fs::metadata(&index).and_then(|m| m.modified()).ok();
     assert_eq!(before, after, "{} was written by the export", index.display());
 }
+
+/// A Settings preview is of the moment asked for, cropped as chosen.
+///
+/// The DV sample is a pan, so a frame from another moment is plainly a
+/// different picture. The preview used to show double-rate video at half
+/// the time, and to leave the crop out.
+#[test]
+fn a_settings_preview_shows_the_moment_asked_for_and_the_crop() {
+    use vcg_core::config::CropPreset;
+    use vcg_core::vpy::PreviewStage;
+    use vcg_tools::preview::{frame_at, stage_frame, Image, StageRequest};
+
+    let Some((file, tools, deps)) = sample("DV25_NTSC.avi") else { return };
+    let report = probe_file(&tools, &file, Options::default(), None);
+    let info = report.info.expect("video info");
+    let mut config = Config { input_path: file.display().to_string(), ..Config::default() };
+    apply_report(&mut config, &report, Mode::EnhanceManually);
+    assert!(config.double_rate, "the sample should be bobbed, which is the case that went wrong");
+    let (w, h) = (info.width as usize, info.height as usize);
+    let at = info.duration * 0.45;
+
+    let preview = |config: &Config, out: (usize, usize)| {
+        stage_frame(StageRequest {
+            tools: &tools,
+            deps: &deps,
+            config,
+            file: &file,
+            info: &info,
+            stage: PreviewStage::Levels,
+            apply: false,
+            at,
+            out,
+        })
+        .expect("the preview renders")
+    };
+    let luma = |img: &Image| -> Vec<f64> {
+        img.rgb.chunks(3).map(|p| 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64).collect()
+    };
+    let diff = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum::<f64>() / a.len() as f64;
+
+    // The moment: nearer the raw frame at that time than at half of it.
+    let shown = luma(&preview(&config, (w, h)));
+    let same = luma(&frame_at(&tools, &config, &file, &info, at, w).unwrap());
+    let half = luma(&frame_at(&tools, &config, &file, &info, at / 2.0, w).unwrap());
+    let (d_same, d_half) = (diff(&shown, &same), diff(&shown, &half));
+    assert!(d_same * 2.0 < d_half, "preview differs by {d_same:.1} from its moment and {d_half:.1} from half of it");
+
+    // The crop: 40 columns off the left turn the left edge into what was
+    // 40 columns in, not a squeezed copy of the old edge.
+    let mut cropped = config.clone();
+    cropped.crop_preset = Some(CropPreset::Manual);
+    (cropped.crop_left, cropped.crop_right, cropped.crop_top, cropped.crop_bottom) = (40, 0, 0, 0);
+    let out = (w - 40, h);
+    let cut = luma(&preview(&cropped, out));
+    let col = |img: &[f64], width: usize, x: usize| (0..h).map(|y| img[y * width + x]).collect::<Vec<_>>();
+    let edge = col(&cut, out.0, 4);
+    assert!(
+        diff(&edge, &col(&shown, w, 44)) < diff(&edge, &col(&shown, w, 4)),
+        "the cropped preview's left edge is not the picture 40 columns in"
+    );
+}
