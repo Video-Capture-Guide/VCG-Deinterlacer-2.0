@@ -41,9 +41,13 @@ fn main() {
         };
         config.wm_opacity = 0.8;
     }
+    // "h264" exports the sharing MP4 instead of the default master.
+    if std::env::args().any(|a| a == "h264") {
+        config.output_format = vcg_core::config::OutputFormat::H264;
+    }
     let full = std::env::args().any(|a| a == "full");
     if !full {
-        let frames = (info.fps * 2.0).round() as i64;
+        let frames = (config.format.fps() * 2.0).round() as i64;
         config.trim_ranges = vec![(0, frames - 1)];
     }
 
@@ -77,7 +81,9 @@ fn main() {
             config: &config,
             source: &file,
             source_seconds: info.duration,
-            source_fps: info.fps,
+            // As the app does: the rate the script opens the source at, which
+            // for an AVCHD file is half the field rate ffprobe reports.
+            source_fps: config.format.fps(),
             output: &out,
             comparison: std::env::args().any(|a| a == "--comparison"),
             cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),

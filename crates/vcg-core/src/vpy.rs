@@ -596,9 +596,18 @@ fn source_loading(s: &mut Script, config: &Config, deps: &DepsPaths) {
         Some(file) => format!("cache=True, cachefile=r\"{}.ffindex\"", fwd(file)),
         None => "cache=False".to_string(),
     };
-    let ffms2 = format!(
-        "_try_src(\"ffms2\", lambda: core.std.AssumeFPS(core.ffms2.Source(r\"{path}\", {ffms2_cache}), fpsnum={fpsnum}, fpsden={fpsden}))"
-    );
+    // A disc is opened at its own rate, as with lsmas above. Anything else is
+    // laid out by its timestamps; see `ffms2_timeline`.
+    let ffms2 = if config.source.from_disc {
+        format!(
+            "_try_src(\"ffms2\", lambda: core.std.AssumeFPS(core.ffms2.Source(r\"{path}\", {ffms2_cache}), fpsnum={fpsnum}, fpsden={fpsden}))"
+        )
+    } else {
+        ffms2_timeline(s);
+        format!(
+            "_try_src(\"ffms2\", lambda: _vcg_ffms2_timeline(r\"{path}\", dict({ffms2_cache}), {fpsnum}, {fpsden}))"
+        )
+    };
     let bs = format!(
         "_try_src(\"bestsource\", lambda: core.std.AssumeFPS(core.bs.VideoSource(r\"{path}\"), fpsnum={fpsnum}, fpsden={fpsden}))"
     );
@@ -622,6 +631,75 @@ fn source_loading(s: &mut Script, config: &Config, deps: &DepsPaths) {
     s.push(format!(
         "    raise RuntimeError(\"Could not open: {path}\\n\" + \"\\n\".join(_vcg_src_errors))"
     ));
+    s.gap();
+}
+
+/// Gaps in the stream longer than this are a break in the clock, not lost time.
+///
+/// ffmpeg's own threshold (`-dts_delta_threshold`, 10 s) for a transport
+/// stream, which is what decides how the sound is laid out. The picture has to
+/// use the same number or the two disagree about every break.
+const CLOCK_BREAK_MS: u32 = 10_000;
+
+/// Emit `_vcg_ffms2_timeline`, which opens a file with ffms2 and puts each
+/// frame at the moment its timestamp says.
+///
+/// ffms2 hands back the frames it could decode, one after another. Declaring
+/// a rate over that (`AssumeFPS`) was how HDV and AVCHD were opened, and a
+/// tape dropout broke it: the frames lost in the dropout were simply missing,
+/// so everything after it ran early against the sound. The longer the tape,
+/// the likelier a dropout, so it was mostly 40-minute tapes that drifted, and
+/// "the first half is in sync, then it isn't".
+///
+/// ffms2 can lay frames out by timestamp itself (`fpsnum=`), but it also fills
+/// a jump in the clock with a frozen frame. A tape with two recordings on it
+/// can jump a minute forward, and ffmpeg closes that up in the sound, so the
+/// picture would gain a minute of still frame the sound does not have.
+///
+/// So the layout is done here, by the same rule ffmpeg applies to the sound:
+/// a short gap is lost picture and the last good frame is held across it; a
+/// longer jump, or a step backwards, is closed up. The export's sound is
+/// extracted with `aresample=async=1` to fill its own short gaps the same way.
+fn ffms2_timeline(s: &mut Script) {
+    s.push("# Lay the frames out by their timestamps. A short gap (a tape dropout) holds");
+    s.push("# the last good frame, as the sound runs on through it; a long jump or a step");
+    s.push("# back is a new recording and is closed up, as ffmpeg does for the sound.");
+    s.push("def _vcg_ffms2_timeline(path, cache, fpsnum, fpsden):");
+    s.push("    import os, tempfile");
+    s.push("    fd, tc = tempfile.mkstemp(suffix=\".vcg-tc.txt\")");
+    s.push("    os.close(fd)");
+    s.push("    try:");
+    s.push("        c = core.ffms2.Source(path, timecodes=tc, **cache)");
+    s.push("        with open(tc) as f:");
+    s.push("            times = [float(l) for l in f if l[:1].isdigit() or l[:1] == \"-\"]");
+    s.push("    finally:");
+    s.push("        try:");
+    s.push("            os.remove(tc)");
+    s.push("        except OSError:");
+    s.push("            pass");
+    s.push("    if len(times) != c.num_frames or c.num_frames < 2:");
+    s.push("        return core.std.AssumeFPS(c, fpsnum=fpsnum, fpsden=fpsden)");
+    s.push("    period = 1000.0 * fpsden / fpsnum");
+    s.push("    slots, offset = [], -times[0]");
+    s.push("    for i, t in enumerate(times):");
+    s.push("        if i:");
+    s.push("            step = t - times[i - 1]");
+    s.push(format!("            if step <= 0 or step > {CLOCK_BREAK_MS}:"));
+    s.push("                offset = (slots[-1] + 1) * period - t");
+    s.push("        slots.append(max(round((t + offset) / period), slots[-1] + 1 if i else 0))");
+    s.push("    # Output frame k shows the newest source frame whose slot is <= k.");
+    s.push("    pieces, j, k, end = [], 0, 0, slots[-1] + 1");
+    s.push("    while k < end:");
+    s.push("        a = j");
+    s.push("        while j + 1 < len(slots) and slots[j + 1] == slots[j] + 1:");
+    s.push("            j += 1");
+    s.push("        nxt = slots[j + 1] if j + 1 < len(slots) else end");
+    s.push("        pieces.append(c[a:j + 1])");
+    s.push("        if nxt - slots[j] > 1:");
+    s.push("            pieces.append(c[j] * (nxt - slots[j] - 1))");
+    s.push("        k, j = nxt, j + 1");
+    s.push("    out = pieces[0] if len(pieces) == 1 else core.std.Splice(pieces)");
+    s.push("    return core.std.AssumeFPS(out, fpsnum=fpsnum, fpsden=fpsden)");
     s.gap();
 }
 

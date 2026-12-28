@@ -356,12 +356,12 @@ fn avchd_and_hdv_try_ffms2_before_lsmas() {
             source: hd(sc, false),
             ..Config::default()
         });
-        assert!(pos(&s, "ffms2.Source") < pos(&s, "lsmas.LWLibavSource"), "{sc:?}");
+        assert!(pos(&s, "_try_src(\"ffms2\"") < pos(&s, "_try_src(\"lsmas\""), "{sc:?}");
     }
 
     // SD keeps lsmas first for performance on normal files.
     let sd = script(&Config::default());
-    assert!(pos(&sd, "lsmas.LWLibavSource") < pos(&sd, "ffms2.Source"));
+    assert!(pos(&sd, "_try_src(\"lsmas\"") < pos(&sd, "_try_src(\"ffms2\""));
 }
 
 // ── Sizing and tagging ──────────────────────────────────────────────────────
@@ -1385,8 +1385,10 @@ fn srestore_is_asked_for_its_choices_in_order_and_never_run_on_the_picture() {
     // One request at a time is what "in order" means here.
     assert!(s.contains(".frames(prefetch=1, backlog=0, close=True)"), "{s}");
     // The borrowed function is put back whatever happens.
-    assert!(pos(&s, "haf.ChangeFPS = _vcg_take") < pos(&s, "finally:"));
-    assert!(pos(&s, "finally:") < pos(&s, "haf.ChangeFPS = _vcg_changefps"));
+    // The source loader has its own try/finally, so look after the borrow.
+    let after = pos(&s, "haf.ChangeFPS = _vcg_take");
+    let fin = after + s.lines().skip(after).position(|l| l.contains("finally:")).expect("finally");
+    assert!(fin < pos(&s, "haf.ChangeFPS = _vcg_changefps"));
     // And the picture comes from the QTGMC bob, by lookup.
     assert!(s.contains("return _vcg_bob[_vcg_picks[n]] * (n + 1)"), "{s}");
 
@@ -1778,13 +1780,13 @@ fn ffms2_never_writes_its_index_beside_the_source() {
     use vcg_core::vpy::{generate_stage_preview_vpy, PreviewStage};
     for config in [Config::default(), Config { source: hd(SourceClass::Avchd, true), ..Config::default() }] {
         let export = script(&config);
-        assert!(export.contains("ffms2.Source(r\""), "{export}");
-        assert!(export.contains("\", cache=False)"), "{export}");
+        assert!(export.contains("_vcg_ffms2_timeline(r\""), "{export}");
+        assert!(export.contains("\", dict(cache=False),"), "{export}");
 
         let cached = deps().with_index_cache("C:/temp/vcg-preview/index/abc.lwi");
         let preview = generate_stage_preview_vpy(&config, &cached, PreviewStage::Levels, true);
         assert!(
-            preview.contains("cache=True, cachefile=r\"C:/temp/vcg-preview/index/abc.lwi.ffindex\")"),
+            preview.contains("dict(cache=True, cachefile=r\"C:/temp/vcg-preview/index/abc.lwi.ffindex\")"),
             "{preview}"
         );
     }
@@ -1809,6 +1811,11 @@ fn a_dvd_is_opened_at_its_own_rate_and_a_one_frame_open_is_a_failure() {
         "{disc}"
     );
     assert!(disc.contains("stream_index=0, cache=0), fpsnum=30000, fpsden=1001)"), "{disc}");
+
+    // The same for ffms2: a tape by its timestamps, a disc at its own rate.
+    assert!(tape.contains("_try_src(\"ffms2\", lambda: _vcg_ffms2_timeline(r\""), "{tape}");
+    assert!(disc.contains("_try_src(\"ffms2\", lambda: core.std.AssumeFPS(core.ffms2.Source(r\""), "{disc}");
+    assert!(!disc.contains("_vcg_ffms2_timeline"), "{disc}");
 
     for s in [&tape, &disc] {
         let guard = pos(s, "if c.num_frames < 2:");

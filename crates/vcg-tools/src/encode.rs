@@ -232,11 +232,33 @@ fn audio_args(config: &Config, file: &Path, dest: &Path, ranges: &[(f64, f64)]) 
         (p, t) => p.or(t),
     };
 
+    // Lay the sound out by its timestamps, as the picture is (see
+    // `_vcg_ffms2_timeline` in the script). Without it a gap in the sound —
+    // a dropout on the tape — was closed up, and everything after it played
+    // early. ffmpeg already closes up a long jump in the clock itself, which
+    // is the rule the picture follows too. A disc is left alone: its
+    // timestamps restart and jump, and its picture is not laid out by them.
+    let timeline = (!config.source.from_disc).then_some("aresample=async=1:first_pts=0");
+
     if !ranges.is_empty() {
         let mut graph = String::new();
+        // One input pad can only feed one filter, so the timeline goes in
+        // once, ahead of a split into the trims.
+        let head = match timeline {
+            Some(t) => {
+                graph.push_str(&format!("[0:a]{t},asplit={}", ranges.len()));
+                for i in 0..ranges.len() {
+                    graph.push_str(&format!("[s{i}]"));
+                }
+                graph.push(';');
+                None
+            }
+            None => Some("[0:a]"),
+        };
         for (i, (start, end)) in ranges.iter().enumerate() {
+            let input = head.map_or_else(|| format!("[s{i}]"), str::to_string);
             graph.push_str(&format!(
-                "[0:a]atrim=start={start}:end={end},asetpts=N/SR/TB[a{i}];"
+                "{input}atrim=start={start}:end={end},asetpts=N/SR/TB[a{i}];"
             ));
         }
         for i in 0..ranges.len() {
@@ -253,9 +275,12 @@ fn audio_args(config: &Config, file: &Path, dest: &Path, ranges: &[(f64, f64)]) 
         args.push(graph);
         args.push("-map".into());
         args.push("[out]".into());
-    } else if let Some(p) = pan {
-        args.push("-af".into());
-        args.push(p);
+    } else {
+        let chain: Vec<&str> = timeline.into_iter().chain(pan.as_deref()).collect();
+        if !chain.is_empty() {
+            args.push("-af".into());
+            args.push(chain.join(","));
+        }
     }
 
     args.extend([
@@ -1103,6 +1128,49 @@ mod film_clock_tests {
         let exact = Config { home_movie_fps: None, ..film(FilmOutput::Conform) };
         assert_eq!(exact.film_stretch(), 1.0);
         assert!(!filter(&exact, &[]).contains("atempo"));
+    }
+}
+
+#[cfg(test)]
+mod sound_timeline_tests {
+    use super::audio_args;
+    use std::path::Path;
+    use vcg_core::config::{Config, SourceClassification};
+
+    fn args(config: &Config, ranges: &[(f64, f64)]) -> String {
+        audio_args(config, Path::new("in.m2t"), Path::new("out.wav"), ranges).join(" ")
+    }
+
+    /// A gap in a tape's sound has to stay a gap, or everything after it
+    /// plays early. The picture is laid out the same way in the script.
+    #[test]
+    fn a_tapes_sound_is_laid_out_by_its_timestamps() {
+        let tape = Config::default();
+        assert!(args(&tape, &[]).contains("-af aresample=async=1:first_pts=0 "), "{}", args(&tape, &[]));
+
+        // With the channel repair, in the same chain.
+        let one_sided = Config { fix_one_sided_audio: true, ..Config::default() };
+        assert!(args(&one_sided, &[]).contains("-af aresample=async=1:first_pts=0,pan=stereo"));
+
+        // Trimmed: once, ahead of a split, because an input pad feeds one filter.
+        let trimmed = args(&tape, &[(1.0, 2.0), (5.0, 6.0)]);
+        assert!(trimmed.contains("[0:a]aresample=async=1:first_pts=0,asplit=2[s0][s1];"), "{trimmed}");
+        assert!(trimmed.contains("[s0]atrim=start=1:end=2"), "{trimmed}");
+        assert!(trimmed.contains("[s1]atrim=start=5:end=6"), "{trimmed}");
+    }
+
+    /// A disc's timestamps restart and jump, and its picture is not laid out
+    /// by them, so neither is its sound.
+    #[test]
+    fn a_discs_sound_is_left_as_it_comes() {
+        let disc = Config {
+            source: SourceClassification { from_disc: true, ..SourceClassification::default() },
+            ..Config::default()
+        };
+        assert!(!args(&disc, &[]).contains("aresample"));
+        let trimmed = args(&disc, &[(1.0, 2.0)]);
+        assert!(trimmed.contains("[0:a]atrim=start=1:end=2"), "{trimmed}");
+        assert!(!trimmed.contains("asplit"), "{trimmed}");
     }
 }
 

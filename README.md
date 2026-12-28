@@ -28,13 +28,26 @@ The drop zone names the formats a tape capture actually arrives as:
 **AVI** · **MPG** · **MKV** · **MTS** · **DV** · **VOB**
 
 That list is a hint, not a gate. The file picker also offers **MP4**, **MOV**,
-**M2TS**, **MOD** and **WMV**, and a dragged file is not filtered at all, so
+**M2TS**, **M2T** (HDV), **MOD** and **WMV**, and a dragged file is not filtered at all, so
 anything FFmpeg and VapourSynth can open will open — including a genuinely
 interlaced MP4 off a DVR.
 
 MP4 and MOV are left off the hint deliberately. They are delivery formats, and
 they are this app's own output, so advertising them as inputs invites a
 finished export being fed back in and deinterlaced a second time.
+
+### Tapes with dropouts stay in sync
+
+A dropout on a tape can lose a moment of picture while the sound carries on.
+Every frame is placed at the time its timestamp gives, so the last good frame
+is held across a dropout and the picture stays with the sound for the rest of
+the tape. A gap in the sound alone is kept as silence for the same reason. A
+jump in the clock of more than ten seconds, such as a second recording on the
+same tape, is closed up in both picture and sound.
+
+This fixes a bug a user reported in HDV and AVCHD exports: the first part of
+a tape was in sync and the rest was not, and long tapes were affected most.
+DVDs are unchanged, because their timestamps restart and jump.
 
 ## The three modes
 

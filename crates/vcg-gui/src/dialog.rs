@@ -35,7 +35,7 @@ pub enum Dialog {
 /// not: a file the user deliberately dragged onto the window is a stronger
 /// statement of intent than a list of extensions.
 pub const VIDEO_EXTENSIONS: &[&str] = &[
-    "avi", "mp4", "mkv", "mov", "mts", "m2ts", "mod", "dv", "vob", "mpg", "wmv",
+    "avi", "mp4", "mkv", "mov", "mts", "m2ts", "m2t", "mod", "dv", "vob", "mpg", "wmv",
 ];
 
 /// Open `which`, owned by `parent`, and return what was picked.
