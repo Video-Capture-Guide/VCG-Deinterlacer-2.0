@@ -239,7 +239,7 @@ pub fn seconds_per_source_second(history: &[Finished]) -> Option<f64> {
             source += done.source_seconds;
         }
     }
-    (source > 0.0).then(|| work / source)
+    (source > 0.0).then_some(work / source)
 }
 
 /// Whether a page about "the export" means the running job or another video.

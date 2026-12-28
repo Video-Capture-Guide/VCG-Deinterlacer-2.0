@@ -1,3 +1,18 @@
+## New in 2.0.11
+
+**HDV and AVCHD tapes stay in sync across dropouts.** A user reported that
+exports of long HDV tapes were in sync for the first part and then drifted.
+When a dropout lost a moment of picture, the frames after it were moved up to
+close the gap while the sound carried on, so everything after the dropout
+played early. Each frame is now placed at the time its timestamp gives: the
+last good frame is held across a dropout, and a gap in the sound alone is
+kept as silence. A jump of more than ten seconds in the tape's clock, such as
+a second recording on the same tape, is closed up in both picture and sound.
+DVDs are unchanged.
+
+**HDV files appear in the file picker.** `.m2t` files can now be chosen as
+well as dragged in.
+
 ## New in 2.0.10
 
 **Choose the size of a ProRes export.** ProRes was always HQ, about 50 GB an
