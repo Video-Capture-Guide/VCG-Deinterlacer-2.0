@@ -14,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
-use vcg_core::config::{Config, OutputFormat, SourceClass, SourceClassification, VideoFormat};
+use vcg_core::config::{Config, H264Encoder, OutputFormat, SourceClass, SourceClassification, VideoFormat};
 use vcg_core::vpy::DepsPaths;
 use vcg_tools::encode::{run, Request};
 use vcg_tools::paths::ToolPaths;
@@ -35,7 +35,7 @@ fn ffmpeg_raw(ffmpeg: &Path, args: &[&str]) -> Vec<u8> {
 
 /// Export what `make` leaves in a folder, and return the sound's lead or lag
 /// at every flash.
-fn offsets(name: &str, recordings: usize, make: impl Fn(&Path, &Path) -> PathBuf) -> Option<Vec<f64>> {
+fn offsets(name: &str, recordings: usize, h264_encoder: H264Encoder, make: impl Fn(&Path, &Path) -> PathBuf) -> Option<Vec<f64>> {
     let deps: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", "..", "..", "_deps"].iter().collect();
     let tools = ToolPaths::discover(Some(&deps));
     let (Some(ffmpeg), Some(vs), Some(_)) =
@@ -53,6 +53,7 @@ fn offsets(name: &str, recordings: usize, make: impl Fn(&Path, &Path) -> PathBuf
         input_path: source.display().to_string(),
         format: VideoFormat::Ntsc,
         output_format: OutputFormat::H264,
+        h264_encoder,
         source: SourceClassification {
             source_class: SourceClass::Hdv,
             ..SourceClassification::default()
@@ -150,7 +151,11 @@ fn clip(ffmpeg: &Path, dir: &Path, ext: &str) -> PathBuf {
 }
 
 fn check(name: &str, recordings: usize, make: impl Fn(&Path, &Path) -> PathBuf) {
-    let Some(all) = offsets(name, recordings, make) else { return };
+    check_on(name, recordings, H264Encoder::Cpu, make);
+}
+
+fn check_on(name: &str, recordings: usize, on: H264Encoder, make: impl Fn(&Path, &Path) -> PathBuf) {
+    let Some(all) = offsets(name, recordings, on, make) else { return };
     let shown: Vec<i32> = all.iter().map(|o| (o * 1000.0).round() as i32).collect();
     println!("{name}: sound minus picture, ms: {shown:?}");
     // A join can cut a beep or a flash short, so a stray one is allowed; a
@@ -176,6 +181,13 @@ fn recordings_whose_clock_starts_again_stay_in_sync() {
 #[test]
 fn recordings_whose_clock_goes_back_and_forward_stay_in_sync() {
     check("mixed", 6, |f, d| tape(f, d, [100, 87, 122, 109, 144, 131]));
+}
+
+/// The graphics card orders and times its frames its own way. (On a PC without
+/// one this runs on the processor, and still has to be in sync.)
+#[test]
+fn a_tape_encoded_on_the_graphics_card_stays_in_sync() {
+    check_on("gpu", 6, H264Encoder::Gpu, |f, d| tape(f, d, [100, 87, 122, 109, 144, 131]));
 }
 
 /// The shifts are in the container's own units, which differ in all three.

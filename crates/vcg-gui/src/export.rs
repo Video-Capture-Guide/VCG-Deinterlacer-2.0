@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText};
 
-use vcg_core::config::{Config, Mode, OutputFormat, ProresProfile, ScanType};
+use vcg_core::config::{Config, H264Encoder, Mode, OutputFormat, ProresProfile, ScanType};
 
 use crate::check::COLUMN;
 use crate::pages::PageAction;
@@ -94,13 +94,14 @@ pub const FORMATS: &[FormatChoice] = &[
         note: "Plays anywhere and small enough to send. Gives up the most quality.",
         per_hour: "about 1.5 GB an hour",
         details: &[
-            "H.264 High profile in .mp4, 8-bit 4:2:0 yuv420p, x264 at CRF 18 with the slow preset.",
+            "H.264 High profile in .mp4, 8-bit 4:2:0 yuv420p, x264 at CRF 18 with the slow preset — or, if you choose it, your graphics card's own encoder.",
+            "The graphics card settings are matched to CRF 18 by measurement on NVIDIA: on three deinterlaced clips the VMAF score was 94.2, 98.0 and 99.3, against 92.5, 97.5 and 99.4 for x264. The two SD files came out the same size and the HD one 2.3 times larger. Intel and AMD use comparable settings that have not been measured. Which encoder ran is written in the log and shown when the export finishes.",
             "CRF 18 is near-transparent for SD tape material — you are unlikely to see the difference from the ProRes on a normal screen — but it is lossy, and the 4:2:0 chroma subsampling discards half the color resolution vertically as well as horizontally.",
             "That chroma loss matters if anyone will grade or key this later. Tape chroma is already soft and smeared; throwing away more is the one step here you cannot undo.",
             "Use it for sharing and keep one of the others as the master. Exporting H.264 from your ProRes later costs nothing extra.",
             "Sound is AAC at 192 kbps — the one format here that re-encodes it, which is the right trade for something you are going to send to someone.",
             "Like FFV1, this is written at 8-bit, so the pipeline's 16-bit frames are dithered down before encoding. Leave dithering on: x264 at CRF 18 will happily preserve a band it was given, and the places banding shows — skies, walls, fades — are exactly where its rate control spends fewest bits.",
-            "The slow preset trades encode time for compression efficiency, and this is the slowest of the three despite producing much the smallest file — measured on the same ten seconds, 9.0s against 6.9s for ProRes and 4.7s for FFV1. Against the deinterlacer itself that difference is noise: QTGMC is most of the wall time whichever you pick.",
+            "The slow preset trades encode time for compression efficiency, and this is the slowest of the three despite producing much the smallest file — measured on the same ten seconds, 9.0s against 6.9s for ProRes and 4.7s for FFV1. QTGMC is most of the work whichever you pick: on four processor cores, x264 was measured at a little under a fifth of it.",
         ],
     },
 ];
@@ -369,11 +370,12 @@ fn plan_lines(app: &App) -> Vec<String> {
                 ),
             };
             format!(
-                "Rebuild the home-movie frames at the projector's {} fps{clock}{by_hand}",
+                "Rebuild the home-movie frames with QTGMC ({}) at the projector's {} fps{clock}{by_hand}",
+                c.qtgmc_name(),
                 c.film_fps_text()
             )
         }
-        ScanType::Video => format!("Remove the interlacing with QTGMC{by_hand}"),
+        ScanType::Video => format!("Remove the interlacing with QTGMC ({}){by_hand}", c.qtgmc_name()),
     });
 
     let st = crate::crop::effective_strips(c);
@@ -420,6 +422,9 @@ fn format_card(ui: &mut egui::Ui, app: &mut App) {
             }
             if selected && choice.format == OutputFormat::Prores {
                 prores_quality(ui, app);
+            }
+            if selected && choice.format == OutputFormat::H264 {
+                h264_encoder(ui, app);
             }
 
             // The disclosure sits under its own row rather than only under the
@@ -500,6 +505,67 @@ fn prores_quality(ui: &mut egui::Ui, app: &mut App) {
         }
     });
     ui.add_space(4.0);
+}
+
+/// Processor or graphics card, under the H.264 row while it is chosen.
+fn h264_encoder(ui: &mut egui::Ui, app: &mut App) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(34.0);
+        ui.label(RichText::new("Encode on").size(theme::FONT_SMALL).color(theme::muted()));
+        ui.add_space(6.0);
+        for (encoder, label) in [
+            (H264Encoder::Cpu, "Processor — smaller file"),
+            (H264Encoder::Gpu, "Graphics card — a bit faster"),
+        ] {
+            if theme::chip_button(ui, label, app.config.h264_encoder == encoder) {
+                app.config.h264_encoder = encoder;
+            }
+        }
+    });
+
+    egui::Frame::NONE
+        .inner_margin(egui::Margin { left: 34, right: 12, top: 8, bottom: 4 })
+        .show(ui, |ui| {
+            if app.config.wants_gpu() {
+                gpu_status(ui, app);
+                ui.add_space(8.0);
+            }
+            for line in [
+                "For: exports take roughly 15 to 20% less time with QTGMC Slower, or about a quarter less with Medium, and the processor has a little less to do.",
+                "Against: files are larger for the same quality — about the same size for SD tapes, but more than twice as large in our HD test. Results vary between cards.",
+                "Either way, removing the interlacing is most of the work and runs on the processor, so it stays busy.",
+            ] {
+                theme::paragraph(ui, RichText::new(line).size(theme::FONT_SMALL).color(theme::faint()));
+                ui.add_space(3.0);
+            }
+        });
+}
+
+/// Whether this PC's card works, found by encoding a test clip on it.
+fn gpu_status(ui: &mut egui::Ui, app: &mut App) {
+    let size = vcg_core::ffmpeg::estimate_output_size(&app.config);
+    if app.gpu_check.as_ref().is_none_or(|c| c.size != size) {
+        app.gpu_check =
+            Some(crate::worker::GpuCheck::start(&app.tools, &app.config, ui.ctx().clone()));
+    }
+    let Some(check) = &mut app.gpu_check else { return };
+    check.poll();
+    let (text, color) = match &check.result {
+        None => ("Trying your graphics card…".to_string(), theme::muted()),
+        Some(Ok(found)) => {
+            (format!("Working: {} just encoded a test clip.", found.name), theme::ok())
+        }
+        Some(Err(why)) => (
+            format!("Not available: {why}. This export will use the processor instead."),
+            theme::fix(),
+        ),
+    };
+    let failed = matches!(check.result, Some(Err(_)));
+    theme::paragraph(ui, RichText::new(text).size(theme::FONT_SMALL).color(color));
+    if failed && theme::link(ui, "Try again").clicked() {
+        app.gpu_check = None;
+    }
 }
 
 fn format_row(
@@ -821,6 +887,7 @@ fn running(ui: &mut egui::Ui, app: &mut App) -> PageAction {
     let stopping = job.stopping();
     let label = job.label();
     let fraction = job.fraction();
+    let encoded_on = job.encoded_on.clone();
 
     theme::page_header(ui, "Working on it", "");
     ui.add_space(20.0);
@@ -849,6 +916,17 @@ fn running(ui: &mut egui::Ui, app: &mut App) -> PageAction {
             .size(theme::FONT_SMALL)
             .color(theme::faint()),
         );
+        if let Some(on) = &encoded_on {
+            ui.add_space(8.0);
+            crate::queue::encoded_on_line(ui, on);
+            if matches!(on, vcg_tools::encode::EncodedOn::Gpu(_)) {
+                theme::paragraph(ui, RichText::new(
+                    "To see it work, open Task Manager, then Performance, then GPU, and look at the Video Encode graph. It is normal for that to be low and the processor to be near 100%: the card is waiting for deinterlaced frames.",
+                )
+                .size(theme::FONT_TINY)
+                .color(theme::faint()));
+            }
+        }
     });
 
     ui.add_space(18.0);
@@ -1095,6 +1173,10 @@ fn finished(ui: &mut egui::Ui, app: &mut App, done: &Result<ExportSummary, Strin
                         .size(theme::FONT_BODY)
                         .color(theme::muted()),
                 );
+                if let Some(on) = &summary.encoded_on {
+                    ui.add_space(6.0);
+                    crate::queue::encoded_on_line(ui, on);
+                }
 
                 // Named, because a file written beside the video without
                 // being mentioned is one the user finds by accident later
@@ -1198,6 +1280,8 @@ pub struct ExportSummary {
     /// What was actually written, not what was requested — an unwritable
     /// folder must not produce a page claiming files that are not there.
     pub companions: Vec<PathBuf>,
+    /// What did the encoding, when the graphics card was asked for.
+    pub encoded_on: Option<vcg_tools::encode::EncodedOn>,
 }
 
 impl ExportSummary {
@@ -1447,6 +1531,7 @@ mod tests {
     fn the_finished_summary_says_whether_there_was_sound() {
         let mut s = ExportSummary {
             companions: Vec::new(),
+            encoded_on: None,
             output: PathBuf::from("out.mov"),
             duration: 125.0,
             had_audio: true,

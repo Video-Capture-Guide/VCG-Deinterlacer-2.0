@@ -45,6 +45,14 @@ fn main() {
     if std::env::args().any(|a| a == "h264") {
         config.output_format = vcg_core::config::OutputFormat::H264;
     }
+    // "gpu" as well encodes it on the graphics card.
+    if std::env::args().any(|a| a == "gpu") {
+        config.h264_encoder = vcg_core::config::H264Encoder::Gpu;
+    }
+    // "medium" uses the Medium QTGMC profile.
+    if std::env::args().any(|a| a == "medium") {
+        config.qtgmc_preset = vcg_core::config::QtgmcPreset::Medium;
+    }
     let full = std::env::args().any(|a| a == "full");
     if !full {
         let frames = (config.format.fps() * 2.0).round() as i64;
@@ -98,7 +106,7 @@ fn main() {
                 o.duration,
                 o.had_audio
             );
-            for line in o.tool_output.lines().filter(|l| l.contains("shared clock")) {
+            for line in o.tool_output.lines().filter(|l| l.contains("shared clock") || l.contains("H.264 encoding")) {
                 println!("  {line}");
             }
             if let Some(clip) = &o.comparison {

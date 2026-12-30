@@ -16,6 +16,76 @@ pub struct OutputArgs {
     pub extension: &'static str,
 }
 
+/// A graphics card's H.264 encoder, by maker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuEncoder {
+    Nvenc,
+    Qsv,
+    Amf,
+}
+
+impl GpuEncoder {
+    /// In the order to try them: a separate card before built-in graphics.
+    pub const ALL: [GpuEncoder; 3] = [GpuEncoder::Nvenc, GpuEncoder::Amf, GpuEncoder::Qsv];
+
+    /// ffmpeg's name for it.
+    pub fn codec(self) -> &'static str {
+        match self {
+            GpuEncoder::Nvenc => "h264_nvenc",
+            GpuEncoder::Qsv => "h264_qsv",
+            GpuEncoder::Amf => "h264_amf",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            GpuEncoder::Nvenc => "NVIDIA graphics (NVENC)",
+            GpuEncoder::Qsv => "Intel graphics (Quick Sync)",
+            GpuEncoder::Amf => "AMD graphics (AMF)",
+        }
+    }
+
+    /// Settings meant to match x264 at CRF 18.
+    ///
+    /// NVENC's 23 is measured: on three deinterlaced clips it scored VMAF
+    /// 94.2, 98.0 and 99.3 against x264's 92.5, 97.5 and 99.4. The numbers
+    /// are not on x264's scale; 18 would only have made huge files. Intel's
+    /// and AMD's are chosen from their documentation, not measured.
+    fn args(self) -> &'static [&'static str] {
+        match self {
+            GpuEncoder::Nvenc => &[
+                "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "23", "-b:v", "0",
+                "-spatial-aq", "1", "-profile:v", "high", "-pix_fmt", "yuv420p",
+            ],
+            GpuEncoder::Qsv => &[
+                "-preset", "slower", "-global_quality", "20", "-profile:v", "high",
+                "-pix_fmt", "nv12",
+            ],
+            GpuEncoder::Amf => &[
+                "-quality", "quality", "-rc", "cqp", "-qp_i", "18", "-qp_p", "20", "-qp_b", "22",
+                "-profile:v", "high", "-pix_fmt", "yuv420p",
+            ],
+        }
+    }
+}
+
+/// `output_args`, with H.264 encoded by a graphics card instead of x264.
+///
+/// `gpu` is ignored for every other format.
+pub fn output_args_on(config: &Config, gpu: Option<GpuEncoder>) -> OutputArgs {
+    let Some(gpu) = gpu.filter(|_| config.output_format == OutputFormat::H264) else {
+        return output_args(config);
+    };
+    let args = ["-c:v", gpu.codec()]
+        .iter()
+        .chain(gpu.args())
+        .chain(&["-c:a", "aac", "-b:a", "192k"])
+        .map(|s| (*s).to_string())
+        .chain(output_cs_tag(config).tag_args().iter().map(|s| s.to_string()))
+        .collect();
+    OutputArgs { args, extension: ".mp4" }
+}
+
 /// Build the encoder args and container extension for the configured format.
 pub fn output_args(config: &Config) -> OutputArgs {
     let cs = output_cs_tag(config).tag_args();
@@ -134,4 +204,20 @@ pub fn estimate_output_width(config: &Config) -> u32 {
     }
 
     if config.crop_preset() == CropPreset::Bt601 { 704 } else { 720 }
+}
+
+/// Best-effort output frame size, for trying an encoder at.
+pub fn estimate_output_size(config: &Config) -> (u32, u32) {
+    if config.upscale_enabled
+        && let Some((w, h)) = config.upscale_resolution().split_once('x')
+        && let (Ok(w), Ok(h)) = (w.parse(), h.parse())
+    {
+        return (w, h);
+    }
+    let height = match config.format {
+        _ if config.is_hd_source() => 1080,
+        VideoFormat::Ntsc => 480,
+        VideoFormat::Pal => 576,
+    };
+    (estimate_output_width(config), height)
 }

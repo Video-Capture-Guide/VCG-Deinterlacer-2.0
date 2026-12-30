@@ -103,10 +103,9 @@ impl QueuedJob {
         ));
         out.push(
             match c.qtgmc_impl {
-                QtgmcImpl::Legacy => "QTGMC havsfunc",
-                QtgmcImpl::Modern => "QTGMC jetpack",
-            }
-            .to_string(),
+                QtgmcImpl::Legacy => format!("QTGMC {}", c.qtgmc_preset.label()),
+                QtgmcImpl::Modern => "QTGMC jetpack".to_string(),
+            },
         );
         if c.crop_left + c.crop_right + c.crop_top + c.crop_bottom > 0 {
             out.push(format!(
@@ -142,6 +141,7 @@ impl QueuedJob {
                     vcg_core::config::ProresProfile::Hq => "ProRes HQ MOV",
                 },
                 OutputFormat::Ffv1 => "FFV1 MKV",
+                OutputFormat::H264 if c.wants_gpu() => "H.264 MP4, on the graphics card",
                 OutputFormat::H264 => "H.264 MP4",
                 OutputFormat::Huffyuv => "Huffyuv AVI",
                 OutputFormat::Utvideo => "Ut Video AVI",
@@ -167,6 +167,7 @@ impl QueuedJob {
                 vcg_core::config::ProresProfile::Hq => "ProRes HQ",
             },
             OutputFormat::Ffv1 => "FFV1",
+            OutputFormat::H264 if self.config.wants_gpu() => "H.264 (graphics card)",
             OutputFormat::H264 => "H.264",
             OutputFormat::Huffyuv => "Huffyuv",
             OutputFormat::Utvideo => "Ut Video",
@@ -269,6 +270,8 @@ pub struct Finished {
     pub took: f64,
     /// Size of the finished file, or 0 when it never got written.
     pub bytes: u64,
+    /// What did the encoding, when the graphics card was asked for.
+    pub encoded_on: Option<vcg_tools::encode::EncodedOn>,
     /// How long the source was, kept so finished jobs can tell the queue how
     /// fast this machine actually works — which is what the estimates for
     /// everything still waiting are built from.
@@ -741,6 +744,10 @@ fn exporting_now(
                     .size(theme::FONT_SMALL)
                     .color(theme::faint()),
                 );
+                if let Some(on) = app.export_job.as_ref().and_then(|j| j.encoded_on.clone()) {
+                    ui.add_space(3.0);
+                    encoded_on_line(ui, &on);
+                }
                 if let Some(dir) = job.output_folder() {
                     ui.add_space(5.0);
                     ui.horizontal_wrapped(|ui| {
@@ -770,7 +777,7 @@ fn exporting_now(
 fn live_line(job: &crate::worker::ExportJob) -> String {
     use vcg_tools::encode::Phase;
     match &job.phase {
-        None => "Starting up…".to_string(),
+        None | Some(Phase::EncoderChosen(_)) => "Starting up…".to_string(),
         Some(Phase::ExtractingAudio) => "Working on the sound…".to_string(),
         Some(Phase::FindingFilmFrames) => "Finding the film frames…".to_string(),
         Some(Phase::Verifying) => "Checking the finished file…".to_string(),
@@ -898,6 +905,16 @@ fn waiting_row(
     action
 }
 
+/// Which chip did the encoding. Amber when it is not the one asked for.
+pub(crate) fn encoded_on_line(ui: &mut egui::Ui, on: &vcg_tools::encode::EncodedOn) {
+    use vcg_tools::encode::EncodedOn;
+    let color = match on {
+        EncodedOn::Gpu(_) => theme::ok(),
+        EncodedOn::CpuInstead(_) => theme::fix(),
+    };
+    theme::paragraph(ui, RichText::new(on.describe()).size(theme::FONT_SMALL).color(color));
+}
+
 fn finished_row(ui: &mut egui::Ui, done: &Finished, width: f32) -> Option<QueueAction> {
     let mut action = None;
     let inner = width - 40.0;
@@ -918,6 +935,10 @@ fn finished_row(ui: &mut egui::Ui, done: &Finished, width: f32) -> Option<QueueA
                         .size(theme::FONT_BODY)
                         .color(theme::text()),
                 );
+                if let Some(on) = &done.encoded_on {
+                    ui.add_space(3.0);
+                    encoded_on_line(ui, on);
+                }
                 if let Err(why) = &done.outcome {
                     ui.add_space(3.0);
                     ui.label(

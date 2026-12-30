@@ -13,6 +13,7 @@ pub mod paths;
 pub mod preview;
 pub mod probe;
 pub mod run;
+pub mod gpu;
 pub mod timeline;
 
 /// The font file a text watermark should be drawn with.

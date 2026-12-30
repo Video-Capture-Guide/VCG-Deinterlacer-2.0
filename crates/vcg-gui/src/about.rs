@@ -6,7 +6,7 @@
 //! has to be reachable from anywhere, including mid-export.
 //!
 //! Everything factual on this page is read from the code that actually does
-//! the work: the QTGMC profile comes from `vcg_core::vpy::qtgmc_profile()`,
+//! the work: the QTGMC profile comes from `vcg_core::vpy::qtgmc_profile(preset)`,
 //! the version from `vcg_core::VERSION`. The Python original kept its About
 //! text as a hand-written block beside the settings dict, and the two drifted
 //! apart almost immediately — by the end it described `NoiseProcess=2` on a
@@ -15,6 +15,7 @@
 
 use eframe::egui::{self, RichText};
 
+use vcg_core::config::QtgmcPreset;
 use vcg_deps::update::{Outcome, Release};
 
 use crate::theme;
@@ -103,20 +104,31 @@ fn body(ui: &mut egui::Ui, app: &mut App) {
          fields.",
     );
     ui.add_space(10.0);
-    settings_table(ui);
+    paragraph_small(ui, "Slower, SourceMatch 3 — the default:");
+    ui.add_space(6.0);
+    settings_table(ui, QtgmcPreset::Slower);
     ui.add_space(10.0);
     paragraph_small(
         ui,
-        "All other parameters use QTGMC's Slower-preset defaults. Both \
-         deinterlacer backends — the bundled havsfunc and the optional \
-         vs-jetpack rewrite — carry this same profile.",
+        "Medium, SourceMatch 1, SubPel 2 — the alternative when time matters, \
+         chosen on the Check video page. An HD test export took about 40% less time \
+         with it, and the picture measured about as close to the original on \
+         two standard-definition clips:",
+    );
+    ui.add_space(6.0);
+    settings_table(ui, QtgmcPreset::Medium);
+    ui.add_space(10.0);
+    paragraph_small(
+        ui,
+        "All other parameters use the named preset's own defaults. The \
+         optional vs-jetpack rewrite always uses the Slower profile.",
     );
     ui.add_space(16.0);
 
     section(ui, "Key design choices");
     paragraph(
         ui,
-        "SourceMatch=3 together with Lossless=2 keeps the output as close to \
+        "SourceMatch together with Lossless=2 keeps the output as close to \
          the captured fields as possible: the first corrects the result back \
          toward the source, the second puts the exact source field lines back \
          in. Sharpness=0.1 is far below the typical 0.2–1.0, so the analog \
@@ -266,7 +278,7 @@ fn body(ui: &mut egui::Ui, app: &mut App) {
         ),
         (
             "H.264",
-            "8-bit 4:2:0 in .mp4 at CRF 18, about 1.5 GB an hour. For sharing, not for keeping.",
+            "8-bit 4:2:0 in .mp4 at CRF 18, about 1.5 GB an hour. For sharing, not for keeping. Can be encoded on an NVIDIA, Intel or AMD graphics card instead of the processor.",
         ),
     ] {
         bullet(ui, name, line);
@@ -324,11 +336,11 @@ fn heading(ui: &mut egui::Ui) {
     );
 }
 
-/// The QTGMC profile, read from the generator rather than retyped.
-fn settings_table(ui: &mut egui::Ui) {
+/// A QTGMC profile, read from the generator rather than retyped.
+fn settings_table(ui: &mut egui::Ui, preset: QtgmcPreset) {
     theme::card().show(ui, |ui| {
         ui.set_width(WIDTH - 60.0);
-        for (key, value, why) in vcg_core::vpy::qtgmc_profile() {
+        for (key, value, why) in vcg_core::vpy::qtgmc_profile(preset) {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 // `add_sized` centres its content in the cell, which right-
@@ -338,6 +350,7 @@ fn settings_table(ui: &mut egui::Ui) {
                     egui::vec2(190.0, theme::FONT_SMALL + 4.0),
                     egui::Layout::left_to_right(egui::Align::TOP),
                     |ui| {
+                        ui.set_min_width(190.0);
                         ui.label(
                             RichText::new(format!("{key}={value}"))
                                 .size(theme::FONT_SMALL)

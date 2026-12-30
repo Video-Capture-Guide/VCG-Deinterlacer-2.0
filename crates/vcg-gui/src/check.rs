@@ -14,7 +14,7 @@
 
 use eframe::egui::{self, RichText};
 
-use vcg_core::config::{FilmRate, Mode, QtgmcImpl, ScanType, VideoFormat};
+use vcg_core::config::{FilmRate, Mode, QtgmcImpl, QtgmcPreset, ScanType, VideoFormat};
 use vcg_tools::apply::{detected_scan, DetectedScan};
 use vcg_tools::probe::Report;
 
@@ -326,6 +326,16 @@ fn hero_card(ui: &mut egui::Ui, app: &mut App, f: &Finding, report: &Report) {
                 frame_rate_choice(ui, app);
             }
 
+            // In every mode, because it is what decides how long an export
+            // takes. Not on pulldown film, where only stray frames are
+            // deinterlaced, nor with vs-jetpack, which has one profile.
+            if app.config.scan_type() != ScanType::Telecine
+                && app.config.qtgmc_impl == QtgmcImpl::Legacy
+            {
+                ui.add_space(16.0);
+                qtgmc_preset_choice(ui, app);
+            }
+
             // Expert mode only, and deliberately. Which of two codebases runs
             // the deinterlace is not a question the other two modes should
             // put to anybody: the bundled one is there, works, and is what
@@ -336,6 +346,39 @@ fn hero_card(ui: &mut egui::Ui, app: &mut App, f: &Finding, report: &Report) {
             }
         }
     });
+}
+
+/// Which QTGMC settings to use, named by the settings themselves.
+fn qtgmc_preset_choice(ui: &mut egui::Ui, app: &mut App) {
+    ui.label(
+        RichText::new("QTGMC settings")
+            .size(theme::FONT_BODY)
+            .color(theme::text()),
+    );
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+        for preset in QtgmcPreset::ALL {
+            let mut label = preset.label().to_string();
+            if preset == QtgmcPreset::default() {
+                label.push_str(" (Default)");
+            }
+            let selected = app.config.qtgmc_preset == preset;
+            if theme::chip_button(ui, &label, selected) && !selected {
+                app.config.qtgmc_preset = preset;
+                // The picture above was made with the other one.
+                app.restart_preview();
+            }
+        }
+    });
+    ui.add_space(8.0);
+    for line in [
+        "Slower, SourceMatch 3 is the default, and what this app used before there was a choice.",
+        "Medium, SourceMatch 1, SubPel 2 is the alternative when time matters. An HD test export took about 40% less time with it, and the picture measured about as close to the original on two standard-definition clips. Try it on a short piece of your own tape first.",
+    ] {
+        theme::paragraph(ui, RichText::new(line).size(theme::FONT_SMALL).color(theme::muted()));
+        ui.add_space(3.0);
+    }
 }
 
 /// Which QTGMC does the work.

@@ -22,7 +22,7 @@
 
 use crate::config::{
     CaptureMethod, ColorCorrection, Config, DehaloMode, FieldOrder, LevelsAdjustment, Mode,
-    NoiseLevel, OutputFormat, ProresProfile, VideoFormat, Watermark, QtgmcImpl, SourceClass,
+    NoiseLevel, OutputFormat, ProresProfile, VideoFormat, Watermark, SourceClass,
 };
 
 /// A one-line summary of everything that was applied.
@@ -57,7 +57,8 @@ pub fn summary(config: &Config, version: &str) -> String {
                 ),
             };
             format!(
-                "home-movie film transfer, QTGMC bob then film frames rebuilt with sRestore at {} fps{clock}",
+                "home-movie film transfer, QTGMC ({}) bob then film frames rebuilt with sRestore at {} fps{clock}",
+                config.qtgmc_name(),
                 config.film_fps_text()
             )
         }
@@ -69,10 +70,7 @@ pub fn summary(config: &Config, version: &str) -> String {
         // says which one ran. Comparing two renders was then guesswork.
         order => format!(
             "QTGMC ({}) {} {}",
-            match config.qtgmc_impl {
-                QtgmcImpl::Legacy => "havsfunc",
-                QtgmcImpl::Modern => "vs-jetpack",
-            },
+            config.qtgmc_name(),
             match order {
                 FieldOrder::Tff => "TFF",
                 FieldOrder::Bff => "BFF",
@@ -128,6 +126,9 @@ pub fn summary(config: &Config, version: &str) -> String {
     }
     if !matches!(config.watermark, Watermark::None) {
         parts.push("watermarked".to_string());
+    }
+    if config.wants_gpu() {
+        parts.push("H.264 encoded on the graphics card".to_string());
     }
     if !config.trim_ranges.is_empty() {
         parts.push(format!("trimmed to {} range(s)", config.trim_ranges.len()));
@@ -299,6 +300,7 @@ pub fn log_text(entry: LogEntry<'_>) -> String {
                 ProresProfile::Hq => "ProRes 422 HQ (.mov)",
             },
             OutputFormat::Ffv1 => "FFV1 (.mkv)",
+            OutputFormat::H264 if config.wants_gpu() => "H.264 (.mp4), encoded on the graphics card",
             OutputFormat::H264 => "H.264 (.mp4)",
             OutputFormat::Huffyuv => "Huffyuv (.avi)",
             OutputFormat::Utvideo => "Ut Video (.avi)",
@@ -421,6 +423,7 @@ mod tests {
     /// the pair could not be compared at all.
     #[test]
     fn the_summary_records_which_qtgmc_ran() {
+        use crate::config::{QtgmcImpl, QtgmcPreset};
         let legacy = summary(
             &Config { qtgmc_impl: QtgmcImpl::Legacy, ..Config::default() },
             "2.0.0",
@@ -434,6 +437,16 @@ mod tests {
         );
         assert!(modern.contains("vs-jetpack"), "{modern}");
         assert!(!modern.contains("havsfunc"), "{modern}");
+
+        // And which profile, on tape and on film. vs-jetpack never ran Medium.
+        for home_movie in [false, true] {
+            let mut c = Config { home_movie, ..Config::default() };
+            assert!(summary(&c, "2.0.0").contains("Slower, SourceMatch 3"));
+            c.qtgmc_preset = QtgmcPreset::Medium;
+            assert!(summary(&c, "2.0.0").contains("Medium, SourceMatch 1, SubPel 2"));
+            c.qtgmc_impl = QtgmcImpl::Modern;
+            assert!(!summary(&c, "2.0.0").contains("Medium"));
+        }
     }
 
     /// A progressive source names no deinterlacer, because none ran.

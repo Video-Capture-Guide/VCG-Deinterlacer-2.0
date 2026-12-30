@@ -312,6 +312,8 @@ pub struct ExportJob {
     pub output: PathBuf,
     pub phase: Option<vcg_tools::encode::Phase>,
     pub finished: bool,
+    /// What is doing the encoding, when the graphics card was asked for.
+    pub encoded_on: Option<vcg_tools::encode::EncodedOn>,
     pub started: std::time::Instant,
     /// Set when the user confirms a stop. The worker checks it between
     /// progress blocks and kills both children.
@@ -384,6 +386,7 @@ impl ExportJob {
             output,
             phase: None,
             finished: false,
+            encoded_on: None,
             started: std::time::Instant::now(),
             cancel,
         }
@@ -410,6 +413,9 @@ impl ExportJob {
         let mut done = None;
         loop {
             match self.rx.try_recv() {
+                Ok(ExportMsg::Progress(vcg_tools::encode::Phase::EncoderChosen(on))) => {
+                    self.encoded_on = Some(on);
+                }
                 Ok(ExportMsg::Progress(p)) => self.phase = Some(p),
                 Ok(ExportMsg::Done(r)) => {
                     self.finished = true;
@@ -433,7 +439,7 @@ impl ExportJob {
     pub fn label(&self) -> String {
         use vcg_tools::encode::Phase;
         match &self.phase {
-            None => "Starting up…".to_string(),
+            None | Some(Phase::EncoderChosen(_)) => "Starting up…".to_string(),
             Some(Phase::ExtractingAudio) => "Working on the sound…".to_string(),
             Some(Phase::FindingFilmFrames) => {
                 "Finding the film frames — this reads the whole tape first…".to_string()
@@ -459,6 +465,49 @@ impl ExportJob {
             }
             Some(Phase::Verifying) => "Checking the finished file…".to_string(),
             Some(Phase::Comparing) => "Making the before-and-after clip…".to_string(),
+        }
+    }
+}
+
+/// Trying the graphics card in the background, for the Export page.
+pub struct GpuCheck {
+    rx: mpsc::Receiver<Result<vcg_tools::gpu::Found, String>>,
+    /// The frame size it was tried at. A card can manage one and not another.
+    pub size: (u32, u32),
+    /// `None` until the test clip is done.
+    pub result: Option<Result<vcg_tools::gpu::Found, String>>,
+}
+
+impl GpuCheck {
+    pub fn start(
+        tools: &ToolPaths,
+        config: &vcg_core::config::Config,
+        ctx: eframe::egui::Context,
+    ) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let ffmpeg = tools.ffmpeg_path().map(std::path::Path::to_path_buf);
+        let config = config.clone();
+        let size = vcg_core::ffmpeg::estimate_output_size(&config);
+        std::thread::spawn(move || {
+            let result = match ffmpeg {
+                Some(f) => vcg_tools::gpu::find(&f, &config),
+                None => Err("ffmpeg was not found".to_string()),
+            };
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+        Self { rx, size, result: None }
+    }
+
+    pub fn poll(&mut self) {
+        if self.result.is_none() {
+            match self.rx.try_recv() {
+                Ok(r) => self.result = Some(r),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.result = Some(Err("the check did not finish".to_string()));
+                }
+            }
         }
     }
 }

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::colorspace::needs_601_to_709;
 use crate::config::{
     CaptureMethod, ColorCorrection, ColorMatrix, Config, CropPreset, DehaloMode, DitherMethod,
-    FieldOrder, FilmOutput, LevelsAdjustment, NoiseLevel, OutputFormat, QtgmcImpl, SourceClass,
+    FieldOrder, FilmOutput, LevelsAdjustment, NoiseLevel, OutputFormat, QtgmcImpl, QtgmcPreset, SourceClass,
     VideoFormat,
 };
 
@@ -101,6 +101,33 @@ const QTGMC_SETTINGS: &[(&str, &str)] = &[
     ("NoiseProcess", "0"),
 ];
 
+/// The alternative for when time matters: `QtgmcPreset::Medium`.
+///
+/// Measured against known progressive frames, clean and noisy, on two clips:
+/// about 40% of the processor time of the profile above, and about the same
+/// PSNR, VMAF and flicker. `SubPel=2` is what makes that true: without it
+/// Medium lost up to 1 dB on the detailed clip.
+///
+/// No `MatchPreset`: QTGMC refuses one slower than `Preset`, and what was
+/// measured was Medium's own.
+const QTGMC_MEDIUM_SETTINGS: &[(&str, &str)] = &[
+    ("Preset", "\"Medium\""),
+    ("SubPel", "2"),
+    ("TR2", "1"),
+    ("SourceMatch", "1"),
+    ("Lossless", "2"),
+    ("Sharpness", "0.1"),
+    ("Sbb", "0"),
+    ("NoiseProcess", "0"),
+];
+
+fn qtgmc_settings(preset: QtgmcPreset) -> &'static [(&'static str, &'static str)] {
+    match preset {
+        QtgmcPreset::Slower => QTGMC_SETTINGS,
+        QtgmcPreset::Medium => QTGMC_MEDIUM_SETTINGS,
+    }
+}
+
 /// Why each setting in `QTGMC_SETTINGS` is what it is, for the About page.
 ///
 /// Paired with the table rather than written beside it on the page, so the
@@ -140,16 +167,36 @@ const QTGMC_WHY: &[(&str, &str)] = &[
     ),
 ];
 
-/// The QTGMC profile as `(name, value, why)`, in emission order.
+/// Where the Medium profile's reasons differ from `QTGMC_WHY`.
+const QTGMC_MEDIUM_WHY: &[(&str, &str)] = &[
+    ("Preset", "Simpler motion search and interpolation than Slower"),
+    (
+        "SubPel",
+        "Tracks motion to half a pixel, as Slower does; keeps fine detail accurate",
+    ),
+    (
+        "SourceMatch",
+        "Corrects output back toward the original fields, in one pass instead of three",
+    ),
+];
+
+/// A QTGMC profile as `(name, value, why)`, in emission order.
 ///
 /// The About page reads this rather than restating it, so what the screen
 /// says and what the script passes are the same list.
-pub fn qtgmc_profile() -> Vec<(&'static str, &'static str, &'static str)> {
-    QTGMC_SETTINGS
+pub fn qtgmc_profile(
+    preset: QtgmcPreset,
+) -> Vec<(&'static str, &'static str, &'static str)> {
+    let own: &[_] = match preset {
+        QtgmcPreset::Slower => &[],
+        QtgmcPreset::Medium => QTGMC_MEDIUM_WHY,
+    };
+    qtgmc_settings(preset)
         .iter()
         .map(|(key, value)| {
-            let why = QTGMC_WHY
+            let why = own
                 .iter()
+                .chain(QTGMC_WHY)
                 .find(|(k, _)| k == key)
                 .map(|(_, w)| *w)
                 .unwrap_or("");
@@ -1089,7 +1136,7 @@ fn deinterlace(s: &mut Script, config: &Config) {
         s.push(format!(
             "# Frame-rate mode: {mode} — FPSDivisor={fps_divisor}"
         ));
-        legacy_qtgmc(s, "clip", "clip", tff, fps_divisor);
+        legacy_qtgmc(s, config.qtgmc_preset, "clip", "clip", tff, fps_divisor);
     }
     s.gap();
 
@@ -1313,20 +1360,28 @@ fn film_output_clock(s: &mut Script, config: &Config) {
     }
 }
 
-/// Emit `target = haf.QTGMC(source, ...)` with the standard profile.
+/// Emit `target = haf.QTGMC(source, ...)` with the chosen profile.
 ///
 /// Named rather than hardcoded to `clip` because the inverse-telecine path
 /// needs a second, separately named deinterlace to fall back on — see
 /// `ivtc_postprocess`.
-fn legacy_qtgmc(s: &mut Script, target: &str, source: &str, tff: &str, fps_divisor: u32) {
+fn legacy_qtgmc(
+    s: &mut Script,
+    preset: QtgmcPreset,
+    target: &str,
+    source: &str,
+    tff: &str,
+    fps_divisor: u32,
+) {
     s.push(format!("{target} = haf.QTGMC("));
     s.push(format!("    {source},"));
     s.push(format!("    TFF={tff},"));
     s.push(format!("    FPSDivisor={fps_divisor},"));
     // The Python appends a trailing comma to every setting then strips it from
     // the last line; emitting it correctly is equivalent and clearer.
-    let last = QTGMC_SETTINGS.len() - 1;
-    for (i, (key, value)) in QTGMC_SETTINGS.iter().enumerate() {
+    let settings = qtgmc_settings(preset);
+    let last = settings.len() - 1;
+    for (i, (key, value)) in settings.iter().enumerate() {
         let comma = if i == last { "" } else { "," };
         s.push(format!("    {key}={value}{comma}"));
     }
@@ -1365,7 +1420,7 @@ fn ivtc_postprocess(s: &mut Script, config: &Config, tff: &str) {
     if config.qtgmc_impl == QtgmcImpl::Modern {
         modern_qtgmc(s, "_ivtc_deint", "_ivtc_matched", tff, 2);
     } else {
-        legacy_qtgmc(s, "_ivtc_deint", "_ivtc_matched", tff, 2);
+        legacy_qtgmc(s, config.qtgmc_preset, "_ivtc_deint", "_ivtc_matched", tff, 2);
     }
     s.push("def _ivtc_pp(n, f):");
     s.push("    return _ivtc_deint if f.props.get(\"_Combed\", 0) else _ivtc_matched");
@@ -2622,7 +2677,7 @@ pub fn generate_preview_vpy(config: &Config, deps: &DepsPaths) -> String {
         if config.qtgmc_impl == QtgmcImpl::Modern {
             modern_qtgmc(&mut s, "clip", "clip", tff, 2);
         } else {
-            legacy_qtgmc(&mut s, "clip", "clip", tff, 2);
+            legacy_qtgmc(&mut s, config.qtgmc_preset, "clip", "clip", tff, 2);
         }
         s.gap();
     }

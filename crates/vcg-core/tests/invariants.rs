@@ -343,6 +343,25 @@ fn every_format_pairs_its_args_with_the_right_container() {
 }
 
 #[test]
+fn the_graphics_card_is_only_used_for_h264_and_only_when_asked() {
+    use vcg_core::config::H264Encoder;
+    use vcg_core::ffmpeg::{output_args_on, GpuEncoder};
+    let old: Config = serde_json::from_str(r#"{"output_format":"h264"}"#).expect("old settings");
+    assert_eq!(old.h264_encoder, H264Encoder::Cpu);
+    assert!(!old.wants_gpu());
+    assert_eq!(output_args_on(&old, None), output_args(&old));
+    for gpu in GpuEncoder::ALL {
+        let out = output_args_on(&old, Some(gpu));
+        assert_eq!((out.args[1].as_str(), out.extension), (gpu.codec(), ".mp4"));
+        assert!(out.args.iter().any(|a| a == "-colorspace"), "{gpu:?}");
+        assert!(out.args.windows(2).any(|a| a == ["-c:a", "aac"]), "{gpu:?}");
+        let prores = Config { h264_encoder: H264Encoder::Gpu, ..Config::default() };
+        assert!(!prores.wants_gpu());
+        assert_eq!(output_args_on(&prores, Some(gpu)), output_args(&prores));
+    }
+}
+
+#[test]
 fn prores_always_pins_the_pixel_format() {
     // The Python fall-through default lost this; an enum has no fall-through.
     let out = output_args(&Config {

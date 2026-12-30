@@ -152,6 +152,13 @@ separate, optional, visible steps.
 | `MatchPreset` | `slow` | Accuracy for the source-match stage |
 | `NoiseProcess` | `0` | QTGMC does no denoising at all |
 
+That is **Slower, SourceMatch 3**, the default. The Check video page also offers
+**Medium, SourceMatch 1, SubPel 2** for when time matters. It changes `Preset`
+to `Medium` and `SourceMatch` to `1`, adds `SubPel=2`, and leaves `MatchPreset`
+to the preset. Measured against known progressive frames from two standard-definition clips, it took
+about 40% of Slower's deinterlacing processor time and scored about the same. A
+whole HD export to H.264 took about 40% less time.
+
 Output is **double-rate**: 50 or 59.94 progressive frames a second, one per
 field, so no motion is thrown away. A film transfer is the exception — it is
 not deinterlaced at all, and comes out at the film's own rate. See below.
@@ -161,7 +168,8 @@ Two QTGMC implementations ship, and you can pick either:
 - **havsfunc** — `havsfunc.QTGMC`, the long-standing reference implementation.
 - **vs-jetpack** — `vsdeinterlace.QTempGaussMC`, the modern rewrite.
 
-Both are driven from the same profile above, so the choice is between the two
+Both are driven from the default profile above (vs-jetpack has no Medium
+version), so the choice is between the two
 libraries rather than between two sets of settings. Measured here they take
 about the same time, and the rewrite carries slightly less fine vertical
 detail. Neither benefits from a faster GPU, because the motion estimation
@@ -324,6 +332,20 @@ well. Ordered dithering, or none at all, are options on the Dithering page.
 ProRes comes in three sizes, chosen on the Export page: **HQ** (about 50 GB
 an hour), **422**, and **LT** (about 23 GB an hour). Measured on Hi8 captures,
 LT stays at 44-46 dB against the source, which is plenty for a family archive.
+
+H.264 can be encoded on the **graphics card** (NVIDIA, Intel or AMD) instead of
+the processor. Choose it under H.264 on the Export page, which tries your card
+with a test clip and says whether it works.
+
+- **For:** exports take roughly 15 to 20% less time with QTGMC Slower, or about
+  a quarter less with Medium. The gain is modest because
+  QTGMC, the deinterlacer, is most of the work and runs only on the processor.
+- **Against:** files are larger for the same quality. With an NVIDIA card, two SD
+  clips came out the same size and an HD clip 2.3 times larger. Results vary by card.
+- **Is it being used?** The progress page, the finished page and the log all name
+  the card. If it cannot be used, the export runs on the processor and says why.
+  In Task Manager, look at the GPU's **Video Encode** graph; a low figure there,
+  with the processor near 100%, is normal.
 
 Sound is carried through as uncompressed 16-bit PCM in the two master formats,
 and re-encoded to AAC only for H.264.

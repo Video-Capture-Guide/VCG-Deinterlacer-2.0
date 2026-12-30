@@ -84,6 +84,19 @@ pub enum OutputFormat {
     Lagarith,
 }
 
+/// What does the H.264 encoding, when the output is H.264.
+///
+/// Only what was asked for. Which maker's encoder runs, or whether any can,
+/// is found out on the PC doing the export: settings files travel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum H264Encoder {
+    /// x264 on the processor, and what every export before this choice wrote.
+    #[default]
+    Cpu,
+    Gpu,
+}
+
 /// Which ProRes 422 flavour to write, when the output is ProRes.
 ///
 /// Three of Apple's four 422 profiles; Proxy is left out because it is an
@@ -281,6 +294,31 @@ pub enum LevelsAdjustment {
     Clamp,
     /// Expand to fill the legal range.
     Stretch,
+}
+
+/// Which of the two measured havsfunc profiles to run. Named by their own
+/// QTGMC settings, because "faster" is itself the name of a QTGMC preset.
+///
+/// The values are in `vpy.rs`. Medium took about 40% of Slower's processor
+/// time and scored about the same against known progressive frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QtgmcPreset {
+    /// What every export before this choice used.
+    #[default]
+    Slower,
+    Medium,
+}
+
+impl QtgmcPreset {
+    pub const ALL: [Self; 2] = [Self::Slower, Self::Medium];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Slower => "Slower, SourceMatch 3",
+            Self::Medium => "Medium, SourceMatch 1, SubPel 2",
+        }
+    }
 }
 
 /// Which QTGMC to call.
@@ -613,6 +651,8 @@ pub struct Config {
     /// Which QTGMC codebase to call. Expert mode only; everything else gets
     /// the bundled one.
     pub qtgmc_impl: QtgmcImpl,
+    /// The havsfunc profile. vs-jetpack has only the one: see `qtgmc_name`.
+    pub qtgmc_preset: QtgmcPreset,
     /// Inverse telecine — restore native film rate from a 3:2 pulldown source.
     pub ivtc_mode: bool,
     /// Home-movie film transfer — bob every field, then let sRestore pick
@@ -731,6 +771,8 @@ pub struct Config {
     /// Settings files written before it existed read back as HQ, which is
     /// what they always produced.
     pub prores_profile: ProresProfile,
+    /// Processor or graphics card, when `output_format` is H.264.
+    pub h264_encoder: H264Encoder,
     /// Dither on the final 16-bit -> codec-depth reduction.
     pub dither_enabled: bool,
     pub dither_method: DitherMethod,
@@ -781,6 +823,7 @@ impl Default for Config {
 
             double_rate: true,
             qtgmc_impl: QtgmcImpl::Legacy,
+            qtgmc_preset: QtgmcPreset::Slower,
             ivtc_mode: false,
             home_movie: false,
             home_movie_rate: FilmRate::Fps18,
@@ -821,6 +864,7 @@ impl Default for Config {
 
             output_format: OutputFormat::Prores,
             prores_profile: ProresProfile::Hq,
+            h264_encoder: H264Encoder::Cpu,
             dither_enabled: true,
             dither_method: DitherMethod::ErrorDiffusion,
             fix_one_sided_audio: false,
@@ -1061,6 +1105,20 @@ impl Config {
             CaptureMethod::Dv => 720,
             CaptureMethod::Sd => 704,
         }
+    }
+
+    /// The deinterlacer that will run, by name. Medium was only measured with
+    /// havsfunc, so vs-jetpack ignores `qtgmc_preset` and never names it.
+    pub fn qtgmc_name(&self) -> String {
+        match self.qtgmc_impl {
+            QtgmcImpl::Legacy => format!("havsfunc, {}", self.qtgmc_preset.label()),
+            QtgmcImpl::Modern => "vs-jetpack".to_string(),
+        }
+    }
+
+    /// Whether this export was asked to encode on the graphics card.
+    pub fn wants_gpu(&self) -> bool {
+        self.output_format == OutputFormat::H264 && self.h264_encoder == H264Encoder::Gpu
     }
 
     /// Effective crop preset after the HD override.

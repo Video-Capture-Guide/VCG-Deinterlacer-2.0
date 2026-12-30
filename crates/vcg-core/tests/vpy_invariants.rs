@@ -1187,6 +1187,37 @@ fn modern_qtgmc_carries_bottom_field_first() {
     assert!(s.contains(".deinterlace(clip, tff=False)"), "{s}");
 }
 
+/// Medium reaches every place that deinterlaces, exactly as it was measured.
+/// QTGMC refuses `MatchPreset="slow"` beside it, so that must not come along.
+#[test]
+fn medium_replaces_the_profile_wherever_havsfunc_runs() {
+    use vcg_core::config::{QtgmcImpl, QtgmcPreset};
+
+    let old: Config = serde_json::from_str("{}").expect("old settings");
+    assert_eq!(old.qtgmc_preset, QtgmcPreset::Slower);
+
+    let medium = Config { qtgmc_preset: QtgmcPreset::Medium, ..Config::default() };
+    let want = "    Preset=\"Medium\",\n    SubPel=2,\n    TR2=1,\n    SourceMatch=1,\n    \
+                Lossless=2,\n    Sharpness=0.1,\n    Sbb=0,\n    NoiseProcess=0\n)";
+    for s in [
+        script(&medium),
+        script(&Config { home_movie: true, ..medium.clone() }),
+        script(&Config { ivtc_mode: true, ..medium.clone() }),
+        vcg_core::vpy::generate_preview_vpy(&medium, &deps()),
+    ] {
+        assert_eq!(s.matches("haf.QTGMC(").count(), 1, "{s}");
+        assert!(s.contains(want), "{s}");
+        assert!(!s.contains("MatchPreset"), "{s}");
+    }
+
+    // The rewrite has one profile, whatever the havsfunc choice was.
+    let modern = Config { qtgmc_impl: QtgmcImpl::Modern, ..Config::default() };
+    assert_eq!(
+        script(&modern),
+        script(&Config { qtgmc_preset: QtgmcPreset::Medium, ..modern.clone() })
+    );
+}
+
 /// Every setting the script passes must have a description on the About
 /// page, and vice versa.
 ///
@@ -1196,7 +1227,12 @@ fn modern_qtgmc_carries_bottom_field_first() {
 /// table now, so the only way they can disagree is a missing description.
 #[test]
 fn the_profile_and_its_descriptions_line_up() {
-    let profile = vcg_core::vpy::qtgmc_profile();
+    for preset in vcg_core::config::QtgmcPreset::ALL {
+        check_profile(vcg_core::vpy::qtgmc_profile(preset));
+    }
+}
+
+fn check_profile(profile: Vec<(&str, &str, &str)>) {
     assert_eq!(profile.len(), 8, "the least-destructive profile is 8 settings");
     for (key, value, why) in &profile {
         assert!(!why.is_empty(), "{key} has no description for the About page");

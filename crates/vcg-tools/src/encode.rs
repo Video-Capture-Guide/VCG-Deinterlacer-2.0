@@ -21,8 +21,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use vcg_core::colorspace::output_cs_tag;
-use vcg_core::config::{Config, OutputFormat};
-use vcg_core::ffmpeg::{output_args, output_frame_rate};
+use vcg_core::config::{Config, H264Encoder, OutputFormat};
+use vcg_core::ffmpeg::{output_args_on, output_frame_rate, GpuEncoder};
 use vcg_core::vpy::{generate_vpy, DepsPaths};
 
 use crate::timeline::Timeline;
@@ -43,9 +43,33 @@ const NO_DEADLINE: Duration = Duration::from_secs(60 * 60 * 24);
 /// word would break the first time the wording was improved.
 pub const STOPPED: &str = "the export was stopped";
 
+/// Whether the graphics card is doing the encoding, for an export that asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EncodedOn {
+    /// The card's name.
+    Gpu(String),
+    /// Why the processor did it instead.
+    CpuInstead(String),
+}
+
+impl EncodedOn {
+    /// One line for the pages and the log.
+    pub fn describe(&self) -> String {
+        match self {
+            EncodedOn::Gpu(name) => format!("H.264 encoding on the graphics card: {name}"),
+            EncodedOn::CpuInstead(why) => {
+                format!("H.264 encoding on the processor, not the graphics card: {why}")
+            }
+        }
+    }
+}
+
 /// What stage the export has reached.
 #[derive(Debug, Clone)]
 pub enum Phase {
+    /// Not a stage: which encoder is about to be used, when the graphics
+    /// card was asked for.
+    EncoderChosen(EncodedOn),
     ExtractingAudio,
     /// A home movie's film frames are being chosen: the script reads the
     /// whole tape before it produces its first frame, and for those minutes
@@ -69,7 +93,7 @@ impl Phase {
     /// Fraction complete, for a progress bar.
     pub fn fraction(&self) -> f32 {
         match self {
-            Phase::ExtractingAudio | Phase::FindingFilmFrames => 0.0,
+            Phase::EncoderChosen(_) | Phase::ExtractingAudio | Phase::FindingFilmFrames => 0.0,
             Phase::Encoding {
                 out_seconds,
                 total_seconds,
@@ -106,6 +130,9 @@ pub struct Outcome {
     pub tool_output: String,
     /// The script that ran, word for word.
     pub script: String,
+    /// What did the encoding, by ffmpeg's own account. `None` when the
+    /// graphics card was not asked for.
+    pub encoded_on: Option<EncodedOn>,
 }
 
 type Progress<'a> = &'a mut dyn FnMut(Phase);
@@ -392,6 +419,7 @@ fn encode_command(
     config: &Config,
     output: &Path,
     audio: Option<&Path>,
+    gpu: Option<GpuEncoder>,
     progress_to_stdout: bool,
 ) -> (Command, bool) {
     let wm = watermark_args(config, crate::watermark_font().as_deref());
@@ -413,7 +441,7 @@ fn encode_command(
     if has_logo && keep_audio {
         filter.graph.push_str("[vout]");
     }
-    let encoder = output_args(config);
+    let encoder = output_args_on(config, gpu);
 
     let mut cmd = crate::run::command(ffmpeg);
     cmd.arg("-hide_banner");
@@ -602,6 +630,23 @@ pub fn run(request: Request<'_>, progress: Option<Progress<'_>>) -> Result<Outco
         .ok_or("ffmpeg was not found")?
         .to_path_buf();
 
+    // ── Graphics card ───────────────────────────────────────────────────────
+    // Tried now rather than trusted from the Export page: a queued job can
+    // start hours after it was set up.
+    let mut gpu = None;
+    let mut encoded_on = None;
+    if config.wants_gpu() {
+        let on = match crate::gpu::find(&ffmpeg, config) {
+            Ok(found) => {
+                gpu = Some(found.encoder);
+                EncodedOn::Gpu(found.name)
+            }
+            Err(why) => EncodedOn::CpuInstead(why),
+        };
+        report(Phase::EncoderChosen(on.clone()));
+        encoded_on = Some(on);
+    }
+
     // ── Audio ───────────────────────────────────────────────────────────────
     report(Phase::ExtractingAudio);
     // Named for this run as well as this process, so two at once (the tests
@@ -644,6 +689,9 @@ pub fn run(request: Request<'_>, progress: Option<Progress<'_>>) -> Result<Outco
     // The note written into the file says what was done, not what was asked
     // for: with no sound there was no channel to repair.
     config.fix_one_sided_audio &= had_audio;
+    if gpu.is_none() {
+        config.h264_encoder = H264Encoder::Cpu;
+    }
     // The script reads its source from the config, so it is set from the file
     // being exported rather than trusted to already match.
     config.input_path = source.display().to_string();
@@ -687,6 +735,7 @@ pub fn run(request: Request<'_>, progress: Option<Progress<'_>>) -> Result<Outco
         &config,
         output,
         if had_audio { Some(&audio_path) } else { None },
+        gpu,
         true,
     );
 
@@ -721,6 +770,27 @@ pub fn run(request: Request<'_>, progress: Option<Progress<'_>>) -> Result<Outco
             "VapourSynth stopped part way: {why}\nThe file that was written is incomplete.\n{}",
             stderr.report()
         ));
+    }
+
+    // ffmpeg can also give up with most of the file written: a full disk, or
+    // a graphics driver that reset. On a long tape the length check below
+    // would let the last minute go missing.
+    if let Some(code) = stderr.consumer_failed {
+        let _ = std::fs::remove_file(&audio_path);
+        let hint = if gpu.is_some() {
+            "\nThe graphics card was encoding this. If it happens again, choose the processor on the Export page."
+        } else {
+            ""
+        };
+        return Err(format!(
+            "ffmpeg stopped with an error (code {code}), so any file that was written is incomplete.{hint}\n{}",
+            stderr.report()
+        ));
+    }
+
+    // What ran, in ffmpeg's words rather than ours.
+    if gpu.is_some() && crate::gpu::encoder_that_ran(&stderr.consumer) != gpu {
+        encoded_on = Some(EncodedOn::CpuInstead("ffmpeg did not report using it".into()));
     }
 
     if !output.exists() {
@@ -780,14 +850,16 @@ pub fn run(request: Request<'_>, progress: Option<Progress<'_>>) -> Result<Outco
         None
     };
 
+    let encoder_note = encoded_on.as_ref().map(|e| e.describe() + "\n").unwrap_or_default();
     Ok(Outcome {
         output: output.to_path_buf(),
         duration,
         // Audio only made it in if it was muxed during the pass.
         had_audio: had_audio && audio_in_pass,
         comparison: comparison_file,
-        tool_output: format!("{clock_note}\n{}", tail(&stderr.all(), 20_000)),
+        tool_output: format!("{encoder_note}{clock_note}\n{}", tail(&stderr.all(), 20_000)),
         script,
+        encoded_on,
     })
 }
 
@@ -862,6 +934,8 @@ pub struct PipeStderr {
     pub producer: String,
     /// ffmpeg's stderr.
     pub consumer: String,
+    /// ffmpeg's exit code, if it ended by itself with an error.
+    pub consumer_failed: Option<i32>,
 }
 
 impl PipeStderr {
@@ -910,17 +984,21 @@ impl PipeStderr {
 /// pipe, and either can be left blocked on the other. Nothing reads the
 /// cancel flag once the progress loop has ended, so a wait that cannot be
 /// bounded is a hang the user cannot get out of.
-fn wait_or_kill(child: &mut std::process::Child, grace: Duration) {
+///
+/// Returns the exit code of one that ended by itself.
+fn wait_or_kill(child: &mut std::process::Child, grace: Duration) -> Option<i32> {
     let deadline = Instant::now() + grace;
     loop {
         // An unwaitable child counts as gone rather than as a reason to spin.
-        if !matches!(child.try_wait(), Ok(None)) {
-            return;
+        match child.try_wait() {
+            Ok(None) => {}
+            Ok(Some(status)) => return status.code(),
+            Err(_) => return None,
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return;
+            return None;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -1032,7 +1110,7 @@ fn pipe_with_progress(
 
     // ffmpeg's stdout is at EOF, so it has written its trailer and is on its
     // way out; the grace is for a large file's final flush.
-    wait_or_kill(&mut cons, Duration::from_secs(30));
+    let code = wait_or_kill(&mut cons, Duration::from_secs(30));
     // vspipe has no reason to outlive the program reading it, and by here the
     // output file is already written. `drop(consumer)` above is what lets it
     // notice; this is the backstop, because a bare `wait()` here is a hang
@@ -1054,6 +1132,7 @@ fn pipe_with_progress(
     Ok(PipeStderr {
         producer: producer_stderr,
         consumer: consumer_stderr,
+        consumer_failed: code.filter(|c| *c != 0),
     })
 }
 
@@ -1101,6 +1180,24 @@ fn iso_date(raw: &str) -> Option<String> {
         return None;
     }
     Some(format!("{year:04}-{month:02}-{day:02}T00:00:00Z"))
+}
+
+#[cfg(test)]
+mod exit_code_tests {
+    use super::*;
+
+    #[test]
+    fn an_encoder_that_gives_up_is_noticed() {
+        for (code, expected) in [("3", Some(3)), ("0", None)] {
+            let mut producer = crate::run::command("cmd");
+            producer.args(["/c", "exit 0"]);
+            let mut consumer = crate::run::command("cmd");
+            consumer.args(["/c", "exit", code]);
+            let done =
+                pipe_with_progress(producer, consumer, 1.0, &mut |_| {}, &AtomicBool::new(false));
+            assert_eq!(done.unwrap().consumer_failed, expected);
+        }
+    }
 }
 
 #[cfg(test)]

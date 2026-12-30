@@ -376,6 +376,8 @@ pub struct App {
     /// The finished export, kept so the page can describe it after the job
     /// has gone. `Err` holds the reason, for the details panel.
     pub export_done: Option<Result<export::ExportSummary, String>>,
+    /// Whether this PC's graphics card can encode, once someone has asked.
+    pub gpu_check: Option<worker::GpuCheck>,
     /// The side crops the user actually asked for, before the aspect
     /// compensation is folded into them.
     ///
@@ -578,6 +580,7 @@ impl App {
             repaint_ctx: None,
             queue_notice: None,
             export_done: None,
+            gpu_check: None,
             crop_sides_base: None,
             export_folder: None,
             // Off by default. A folder of videos with two extra files beside
@@ -917,6 +920,13 @@ impl App {
     /// Needs the portable VapourSynth, so it is skipped when only a system
     /// install is available — the plugin paths baked into the script point at
     /// the bundled payload.
+    /// Render the before/after again, after a setting it shows has changed.
+    pub fn restart_preview(&mut self) {
+        self.preview = None;
+        self.preview_job = None;
+        self.start_preview();
+    }
+
     fn start_preview(&mut self) {
         if self.preview.is_some() || self.preview_job.is_some() {
             return;
@@ -1396,6 +1406,9 @@ impl App {
             // the encoder makes to the note inside the file.
             let mut applied = job.config.clone();
             applied.fix_one_sided_audio &= o.had_audio;
+            if !matches!(o.encoded_on, Some(vcg_tools::encode::EncodedOn::Gpu(_))) {
+                applied.h264_encoder = vcg_core::config::H264Encoder::Cpu;
+            }
             let text = vcg_core::provenance::log_text(vcg_core::provenance::LogEntry {
                 config: &applied,
                 version: VERSION,
@@ -1746,6 +1759,7 @@ impl App {
             || self.trim_job.is_some()
             || self.setting_preview_job.is_some()
             || self.update_rx.is_some()
+            || self.gpu_check.as_ref().is_some_and(|c| c.result.is_none())
     }
 
     /// Whether the wizard is showing the job that is rendering, and so must
@@ -1894,6 +1908,7 @@ impl App {
                         outcome: Err(format!("could not be started: {why}")),
                         took: 0.0,
                         bytes: 0,
+                        encoded_on: None,
                         source_seconds: 0.0,
                     });
                     self.queue_notice = Some(format!("{name} could not be started: {why}."));
@@ -2194,6 +2209,7 @@ impl eframe::App for App {
                     took,
                     bytes,
                     companions,
+                    encoded_on: o.encoded_on,
                 }
             });
 
@@ -2208,6 +2224,7 @@ impl eframe::App for App {
                     },
                     took,
                     bytes: summary.as_ref().map(|s| s.bytes).unwrap_or(0),
+                    encoded_on: summary.as_ref().ok().and_then(|s| s.encoded_on.clone()),
                     source_seconds: j.source_seconds,
                 });
             }
