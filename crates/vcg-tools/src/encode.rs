@@ -24,6 +24,8 @@ use vcg_core::colorspace::output_cs_tag;
 use vcg_core::config::{Config, OutputFormat};
 use vcg_core::ffmpeg::{output_args, output_frame_rate};
 use vcg_core::vpy::{generate_vpy, DepsPaths};
+
+use crate::timeline::Timeline;
 use vcg_core::watermark::{merge_video_filter, watermark_args, VideoFilter};
 
 use crate::paths::ToolPaths;
@@ -102,6 +104,8 @@ pub struct Outcome {
     /// the way it does. Trimmed, because a long export's stderr is mostly
     /// repetition and a log nobody can read is not a log.
     pub tool_output: String,
+    /// The script that ran, word for word.
+    pub script: String,
 }
 
 type Progress<'a> = &'a mut dyn FnMut(Phase);
@@ -174,6 +178,7 @@ fn extract_audio(
     file: &Path,
     dest: &Path,
     ranges: &[(f64, f64)],
+    clock: Option<&Timeline>,
     cancel: &AtomicBool,
 ) -> Result<bool, String> {
     let ffmpeg = tools.ffmpeg_path().ok_or("ffmpeg was not found")?;
@@ -182,19 +187,55 @@ fn extract_audio(
         return Ok(false);
     }
 
-    let args = audio_args(config, file, dest, ranges);
+    // In a file, because a tape of many short recordings makes a filter longer
+    // than a Windows command line can be.
+    let filter = match clock.and_then(Timeline::sound_filter) {
+        Some(text) => {
+            let path = dest.with_extension("filter.txt");
+            std::fs::write(&path, text).map_err(|e| e.to_string())?;
+            Some(path)
+        }
+        None => None,
+    };
+    let args = on_shared_clock(audio_args(config, file, dest, ranges), filter.as_deref());
 
     // No deadline: this reads the whole capture, and how long that takes is
     // the disk's business. See `run_until_stopped`.
     let mut cmd = crate::run::command(ffmpeg);
     cmd.args(&args);
-    let out = crate::run::run_until_stopped(cmd, cancel)
-        .map_err(|e| format!("ffmpeg could not be started to read the sound ({e})"))?;
+    let out = crate::run::run_until_stopped(cmd, cancel);
+    if let Some(f) = &filter {
+        let _ = std::fs::remove_file(f);
+    }
+    let out = out.map_err(|e| format!("ffmpeg could not be started to read the sound ({e})"))?;
     if cancel.load(Ordering::Relaxed) {
         return Err(STOPPED.to_string());
     }
     let wav_bytes = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
     audio_result(has_stream, &out, wav_bytes)
+}
+
+/// Put the sound on the clock the picture is on.
+///
+/// `-copyts` stops ffmpeg closing up the clock jumps itself; the filter has
+/// already moved every packet by the time it would look.
+fn on_shared_clock(mut args: Vec<String>, filter: Option<&Path>) -> Vec<String> {
+    if let Some(filter) = filter
+        && let Some(i) = args.iter().position(|a| a == "-i")
+    {
+        // Left alone, aresample lets the sound sit up to 100 ms out before it
+        // corrects it, which is enough to see on a face.
+        for arg in &mut args {
+            *arg = arg.replace("aresample=async=1:", "aresample=async=1:min_hard_comp=0.02:");
+        }
+        args.splice(i..i, ["-copyts".into(), "-/bsf:a:0".into(), filter.display().to_string()]);
+        // The packets counted were the first sound stream's.
+        if !args.iter().any(|a| a == "-map") {
+            let at = args.iter().position(|a| a == "-vn").map_or(i + 5, |v| v + 1);
+            args.splice(at..at, ["-map".into(), "0:a:0".into()]);
+        }
+    }
+    args
 }
 
 /// The ffmpeg arguments that write the export's sound to `dest`.
@@ -563,9 +604,34 @@ pub fn run(request: Request<'_>, progress: Option<Progress<'_>>) -> Result<Outco
 
     // ── Audio ───────────────────────────────────────────────────────────────
     report(Phase::ExtractingAudio);
-    let audio_path = std::env::temp_dir().join(format!("vcg-audio-{}.wav", std::process::id()));
+    // Named for this run as well as this process, so two at once (the tests
+    // do that) cannot write over each other's sound or script.
+    static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let id = format!("{}-{}", std::process::id(), RUNS.fetch_add(1, Ordering::Relaxed));
+    let audio_path = std::env::temp_dir().join(format!("vcg-audio-{id}.wav"));
     let ranges = trim_seconds(config, source_fps);
-    let had_audio = match extract_audio(tools, config, source, &audio_path, &ranges, &cancel) {
+    // Only the sources opened by ffms2, whose frames can be placed one by one.
+    // A failure here is not worth losing the export over: each stream then
+    // lays itself out, as before, and the log says so.
+    let mut clock_note = "shared clock: not used for this kind of source".to_string();
+    let timeline = if config.is_hd_source() && !config.source.from_disc {
+        match crate::timeline::read(tools, source, config.format.fps(), &cancel) {
+            Ok(t) => {
+                clock_note = t.summary();
+                Some(t)
+            }
+            Err(_) if cancel.load(Ordering::Relaxed) => return Err(STOPPED.to_string()),
+            Err(why) => {
+                clock_note = format!("shared clock: NOT USED, sync may drift: {why}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let had_audio = match extract_audio(
+        tools, config, source, &audio_path, &ranges, timeline.as_ref(), &cancel,
+    ) {
         Ok(found) => found,
         Err(why) => {
             let _ = std::fs::remove_file(&audio_path);
@@ -581,14 +647,20 @@ pub fn run(request: Request<'_>, progress: Option<Progress<'_>>) -> Result<Outco
     // The script reads its source from the config, so it is set from the file
     // being exported rather than trusted to already match.
     config.input_path = source.display().to_string();
-    let script = generate_vpy(&config, deps);
+    let mut deps = deps.clone();
+    if let Some(t) = &timeline {
+        deps = deps.with_pictures(t.pictures.clone(), t.starts.clone());
+    }
+    let script = generate_vpy(&config, &deps);
 
     let dir = std::env::temp_dir().join("vcg-export");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let script_path = dir.join(format!("export-{}.vpy", std::process::id()));
+    let script_path = dir.join(format!("export-{id}.vpy"));
     std::fs::write(&script_path, script.as_bytes()).map_err(|e| e.to_string())?;
 
     // ── Encode ──────────────────────────────────────────────────────────────
+    // A tape whose clock jumps has no meaningful duration of its own.
+    let source_seconds = timeline.as_ref().map_or(source_seconds, |t| t.seconds);
     let total_seconds = expected_output_seconds(&config, source_seconds, source_fps);
 
     let mut producer = crate::run::command(&vspipe);
@@ -714,7 +786,8 @@ pub fn run(request: Request<'_>, progress: Option<Progress<'_>>) -> Result<Outco
         // Audio only made it in if it was muxed during the pass.
         had_audio: had_audio && audio_in_pass,
         comparison: comparison_file,
-        tool_output: tail(&stderr.all(), 20_000),
+        tool_output: format!("{clock_note}\n{}", tail(&stderr.all(), 20_000)),
+        script,
     })
 }
 

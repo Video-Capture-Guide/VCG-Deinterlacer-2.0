@@ -171,6 +171,20 @@ pub struct DepsPaths {
     /// script opens it without reading the whole file again. `None` indexes
     /// from scratch every time, which is what an export does.
     pub index_cache: Option<PathBuf>,
+    /// Where each picture goes, worked out together with the sound's shifts.
+    /// Empty for a preview, which has no sound to agree with: the script then
+    /// lays the frames out from the picture's own timestamps.
+    pub pictures: Vec<PictureRun>,
+    /// Each recording's first picture and that picture's time in the file, in
+    /// ms. Only used if the loader returns a different number of pictures.
+    pub starts: Vec<(usize, f64)>,
+}
+
+/// `count` pictures in a row, the first at output frame `slot`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PictureRun {
+    pub slot: usize,
+    pub count: usize,
 }
 
 impl DepsPaths {
@@ -178,7 +192,16 @@ impl DepsPaths {
         Self {
             vs_deps_dir: vs_deps_dir.into(),
             index_cache: None,
+            pictures: Vec::new(),
+            starts: Vec::new(),
         }
+    }
+
+    /// The same, placing the pictures on the clock the sound is on.
+    pub fn with_pictures(mut self, pictures: Vec<PictureRun>, starts: Vec<(usize, f64)>) -> Self {
+        self.pictures = pictures;
+        self.starts = starts;
+        self
     }
 
     /// The same, keeping the source index at `file`.
@@ -603,7 +626,7 @@ fn source_loading(s: &mut Script, config: &Config, deps: &DepsPaths) {
             "_try_src(\"ffms2\", lambda: core.std.AssumeFPS(core.ffms2.Source(r\"{path}\", {ffms2_cache}), fpsnum={fpsnum}, fpsden={fpsden}))"
         )
     } else {
-        ffms2_timeline(s);
+        ffms2_timeline(s, &deps.pictures, &deps.starts);
         format!(
             "_try_src(\"ffms2\", lambda: _vcg_ffms2_timeline(r\"{path}\", dict({ffms2_cache}), {fpsnum}, {fpsden}))"
         )
@@ -660,35 +683,25 @@ const CLOCK_BREAK_MS: u32 = 10_000;
 /// a short gap is lost picture and the last good frame is held across it; a
 /// longer jump, or a step backwards, is closed up. The export's sound is
 /// extracted with `aresample=async=1` to fill its own short gaps the same way.
-fn ffms2_timeline(s: &mut Script) {
+///
+/// An export goes one better. Two streams closed up separately drift apart a
+/// little at every new recording, so `pictures` gives the places worked out
+/// from both at once, and the timestamps read here are only the fallback.
+fn ffms2_timeline(s: &mut Script, pictures: &[PictureRun], starts: &[(usize, f64)]) {
+    let runs: Vec<String> = pictures.iter().map(|r| format!("({}, {})", r.slot, r.count)).collect();
+    s.push("# (output frame, pictures in a row) on the clock shared with the sound.");
+    s.push(format!("_vcg_pictures = [{}]", runs.join(", ")));
+    let starts: Vec<String> = starts.iter().map(|(i, t)| format!("({i}, {t:.3})")).collect();
+    s.push("# (first picture, its time in the file in ms) of each recording.");
+    s.push(format!("_vcg_starts = [{}]", starts.join(", ")));
     s.push("# Lay the frames out by their timestamps. A short gap (a tape dropout) holds");
     s.push("# the last good frame, as the sound runs on through it; a long jump or a step");
     s.push("# back is a new recording and is closed up, as ffmpeg does for the sound.");
-    s.push("def _vcg_ffms2_timeline(path, cache, fpsnum, fpsden):");
-    s.push("    import os, tempfile");
-    s.push("    fd, tc = tempfile.mkstemp(suffix=\".vcg-tc.txt\")");
-    s.push("    os.close(fd)");
-    s.push("    try:");
-    s.push("        c = core.ffms2.Source(path, timecodes=tc, **cache)");
-    s.push("        with open(tc) as f:");
-    s.push("            times = [float(l) for l in f if l[:1].isdigit() or l[:1] == \"-\"]");
-    s.push("    finally:");
-    s.push("        try:");
-    s.push("            os.remove(tc)");
-    s.push("        except OSError:");
-    s.push("            pass");
-    s.push("    if len(times) != c.num_frames or c.num_frames < 2:");
-    s.push("        return core.std.AssumeFPS(c, fpsnum=fpsnum, fpsden=fpsden)");
-    s.push("    period = 1000.0 * fpsden / fpsnum");
-    s.push("    slots, offset = [], -times[0]");
-    s.push("    for i, t in enumerate(times):");
-    s.push("        if i:");
-    s.push("            step = t - times[i - 1]");
-    s.push(format!("            if step <= 0 or step > {CLOCK_BREAK_MS}:"));
-    s.push("                offset = (slots[-1] + 1) * period - t");
-    s.push("        slots.append(max(round((t + offset) / period), slots[-1] + 1 if i else 0))");
+    s.push("def _vcg_place(c, slots, fpsnum, fpsden):");
     s.push("    # Output frame k shows the newest source frame whose slot is <= k.");
     s.push("    pieces, j, k, end = [], 0, 0, slots[-1] + 1");
+    s.push("    if slots[0] > 0:");
+    s.push("        pieces.append(c[0] * slots[0])");
     s.push("    while k < end:");
     s.push("        a = j");
     s.push("        while j + 1 < len(slots) and slots[j + 1] == slots[j] + 1:");
@@ -700,6 +713,64 @@ fn ffms2_timeline(s: &mut Script) {
     s.push("        k, j = nxt, j + 1");
     s.push("    out = pieces[0] if len(pieces) == 1 else core.std.Splice(pieces)");
     s.push("    return core.std.AssumeFPS(out, fpsnum=fpsnum, fpsden=fpsden)");
+    s.gap();
+    // The loader left some pictures out, or returned extra. Its own times say
+    // which it did return: they are the file's, except that it carries on
+    // counting where a clock starts again, which `carry` undoes.
+    s.push("def _vcg_match(slots, times, period):");
+    s.push("    r, carry, out = 0, 0.0, []");
+    s.push("    for j, t in enumerate(times):");
+    s.push("        step = t - times[j - 1] if j else 0");
+    s.push("        while True:");
+    s.push("            first, raw = _vcg_starts[r]");
+    s.push("            if r + 1 == len(_vcg_starts):");
+    s.push("                break");
+    s.push("            length = (slots[_vcg_starts[r + 1][0] - 1] - slots[first] + 0.5) * period");
+    s.push(format!("            if 0 <= step <= {CLOCK_BREAK_MS} and t - carry - raw <= length:"));
+    s.push("                break");
+    s.push("            r, step = r + 1, 0");
+    s.push("            if not -period < t - carry - _vcg_starts[r][1] < 2000:");
+    s.push("                carry = t - _vcg_starts[r][1]");
+    s.push("        at = slots[first] + round((t - carry - raw) / period)");
+    s.push("        out.append(max(at, out[-1] + 1 if out else 0))");
+    s.push("    return out");
+    s.gap();
+    s.push("def _vcg_ffms2_timeline(path, cache, fpsnum, fpsden):");
+    s.push("    import os, sys, tempfile");
+    s.push("    fd, tc = tempfile.mkstemp(suffix=\".vcg-tc.txt\")");
+    s.push("    os.close(fd)");
+    s.push("    try:");
+    s.push("        c = core.ffms2.Source(path, timecodes=tc, **cache)");
+    s.push("        with open(tc) as f:");
+    s.push("            times = [float(l) for l in f if l[:1].isdigit() or l[:1] == \"-\"]");
+    s.push("    finally:");
+    s.push("        try:");
+    s.push("            os.remove(tc)");
+    s.push("        except OSError:");
+    s.push("            pass");
+    s.push("    if c.num_frames < 2:");
+    s.push("        return c");
+    s.push("    slots = [a + i for a, n in _vcg_pictures for i in range(n)]");
+    s.push("    if slots:");
+    s.push("        sys.stderr.write(\"VCG: %d pictures placed on the shared clock, loader returned %d\\n\" % (len(slots), c.num_frames))");
+    s.push("        if len(slots) != c.num_frames and len(times) == c.num_frames:");
+    s.push("            sys.stderr.write(\"VCG: WARNING, counts differ; pictures matched to the shared clock by time\\n\")");
+    s.push("            slots = _vcg_match(slots, times, 1000.0 * fpsden / fpsnum)");
+    s.push("        elif len(slots) != c.num_frames:");
+    s.push("            sys.stderr.write(\"VCG: WARNING, counts differ and there are no times; sync may drift\\n\")");
+    s.push("            return core.std.AssumeFPS(c, fpsnum=fpsnum, fpsden=fpsden)");
+    s.push("        return _vcg_place(c, slots, fpsnum, fpsden)");
+    s.push("    if len(times) != c.num_frames:");
+    s.push("        return core.std.AssumeFPS(c, fpsnum=fpsnum, fpsden=fpsden)");
+    s.push("    period = 1000.0 * fpsden / fpsnum");
+    s.push("    slots, offset = [], -times[0]");
+    s.push("    for i, t in enumerate(times):");
+    s.push("        if i:");
+    s.push("            step = t - times[i - 1]");
+    s.push(format!("            if step <= 0 or step > {CLOCK_BREAK_MS}:"));
+    s.push("                offset = (slots[-1] + 1) * period - t");
+    s.push("        slots.append(max(round((t + offset) / period), slots[-1] + 1 if i else 0))");
+    s.push("    return _vcg_place(c, slots, fpsnum, fpsden)");
     s.gap();
 }
 

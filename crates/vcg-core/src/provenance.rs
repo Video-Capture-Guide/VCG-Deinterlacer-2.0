@@ -22,7 +22,8 @@
 
 use crate::config::{
     CaptureMethod, ColorCorrection, Config, DehaloMode, FieldOrder, LevelsAdjustment, Mode,
-    NoiseLevel, OutputFormat, ProresProfile, VideoFormat, Watermark, QtgmcImpl,};
+    NoiseLevel, OutputFormat, ProresProfile, VideoFormat, Watermark, QtgmcImpl, SourceClass,
+};
 
 /// A one-line summary of everything that was applied.
 ///
@@ -278,9 +279,11 @@ pub fn log_text(entry: LogEntry<'_>) -> String {
     ));
     s.push_str(&format!(
         "  capture     {}\n",
-        match config.capture_method {
-            CaptureMethod::Dv => "DV",
-            CaptureMethod::Sd => "analog capture card",
+        match (config.source.source_class, config.capture_method) {
+            (SourceClass::Hdv, _) => "HDV",
+            (SourceClass::Avchd, _) => "AVCHD / HD H.264",
+            (_, CaptureMethod::Dv) => "DV",
+            (_, CaptureMethod::Sd) => "analog capture card",
         }
     ));
     s.push_str(&format!("  field order {:?}\n", config.field_order));

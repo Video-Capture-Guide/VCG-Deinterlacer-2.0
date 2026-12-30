@@ -1382,20 +1382,11 @@ impl App {
             }
         }
 
-        // The script that was run, verbatim. Generated from the same config
-        // the export used and by the same function, so it cannot describe a
-        // pipeline other than the one that produced the file beside it.
-        //
-        // Needs the deps root for the plugin-loading block — without one the
-        // script would be written with that block missing, which is a script
-        // that does not run. Better to write nothing and say so.
-        if job.save_script
-            && let Some(vs) = self.tools.vs_deps_dir.clone()
-        {
-            let script =
-                vcg_core::vpy::generate_vpy(&job.config, &vcg_core::vpy::DepsPaths::new(vs));
+        // The script that was run, verbatim: it carries the places the export
+        // worked out for each picture, which a fresh one would not have.
+        if job.save_script && !o.script.is_empty() {
             let path = dir.join(format!("{stem}.vpy"));
-            if std::fs::write(&path, script).is_ok() {
+            if std::fs::write(&path, &o.script).is_ok() {
                 written.push(path);
             }
         }

@@ -98,6 +98,9 @@ fn main() {
                 o.duration,
                 o.had_audio
             );
+            for line in o.tool_output.lines().filter(|l| l.contains("shared clock")) {
+                println!("  {line}");
+            }
             if let Some(clip) = &o.comparison {
                 println!("  comparison: {}", clip.display());
             }
