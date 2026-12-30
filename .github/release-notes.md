@@ -1,3 +1,30 @@
+## New in 2.0.12
+
+**HDV tapes holding several recordings stay in sync.** A user reported that
+sound still drifted on long HDV captures with 2.0.11. Where one recording ends
+and another begins, the tape's clock jumps, and the picture and the sound were
+each closed up by a slightly different amount, so every join added to the
+error. Each join is now found once and applied to both.
+
+**A second choice of QTGMC settings, for when time matters.** The Check video
+page now names the default, **Slower, SourceMatch 3**, and offers **Medium,
+SourceMatch 1, SubPel 2** beside it. An HD test export took about 40% less
+time with Medium, and on two standard-definition clips the picture measured
+about as close to the original. Try it on a short piece of your own tape first.
+The default has not changed.
+
+**H.264 can be encoded on the graphics card.** Choose it under H.264 on the
+Export page, which tries your card and says whether it works. Exports take
+roughly 15 to 20% less time, or about a quarter less with Medium. Files can be
+larger: one HD test came out more than twice the size. QTGMC itself still runs
+on the processor. The progress page, the finished page and the log name the
+card that did the work, and if it cannot be used the export runs on the
+processor and says why. Tested on an NVIDIA card; Intel and AMD cards are
+supported but have not been tested.
+
+**Fixes.** An export where FFmpeg stops with an error is now reported as
+failed. The settings table on the About page lines up again.
+
 ## New in 2.0.11
 
 **HDV and AVCHD tapes stay in sync across dropouts.** A user reported that
